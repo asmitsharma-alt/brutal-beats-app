@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Allow cleartext for JioSaavn CDN domains that may serve http URLs -->
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="true">jiosaavn.com</domain>
+        <domain includeSubdomains="true">saavn.com</domain>
+        <domain includeSubdomains="true">saavncdn.com</domain>
+        <domain includeSubdomains="true">jiocdn.com</domain>
+        <domain includeSubdomains="true">jiomedia.com</domain>
+    </domain-config>
+    <!-- Default: prefer HTTPS for everything else -->
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

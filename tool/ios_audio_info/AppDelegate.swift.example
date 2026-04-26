@@ -1,0 +1,186 @@
+import AVFoundation
+import Flutter
+import UIKit
+
+@main
+@objc class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
+  private let methodChannelName = "com.brutalbeats.brutal_beats/audio_info"
+  private let eventChannelName = "com.brutalbeats.brutal_beats/audio_output_events"
+  private var eventSink: FlutterEventSink?
+
+  override func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
+  ) -> Bool {
+    GeneratedPluginRegistrant.register(with: self)
+
+    guard let controller = window?.rootViewController as? FlutterViewController else {
+      return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+    }
+
+    let methodChannel = FlutterMethodChannel(
+      name: methodChannelName,
+      binaryMessenger: controller.binaryMessenger
+    )
+    methodChannel.setMethodCallHandler(handleMethodCall)
+
+    let eventChannel = FlutterEventChannel(
+      name: eventChannelName,
+      binaryMessenger: controller.binaryMessenger
+    )
+    eventChannel.setStreamHandler(self)
+
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(handleRouteChange),
+      name: AVAudioSession.routeChangeNotification,
+      object: nil
+    )
+
+    return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+  }
+
+  private func handleMethodCall(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+    switch call.method {
+    case "getAudioFileInfo":
+      guard
+        let args = call.arguments as? [String: Any],
+        let filePath = args["filePath"] as? String
+      else {
+        result(FlutterError(code: "invalid_source", message: "Missing filePath", details: nil))
+        return
+      }
+
+      DispatchQueue.global(qos: .userInitiated).async {
+        result(self.buildAudioFileInfo(filePath: filePath))
+      }
+
+    case "getOutputDeviceInfo":
+      DispatchQueue.global(qos: .userInitiated).async {
+        result(self.buildOutputDeviceInfo())
+      }
+
+    case "isHiResOutputSupported":
+      let session = AVAudioSession.sharedInstance()
+      result(session.sampleRate >= 96_000)
+
+    default:
+      result(FlutterMethodNotImplemented)
+    }
+  }
+
+  func onListen(withArguments arguments: Any?, eventSink events: @escaping FlutterEventSink) -> FlutterError? {
+    eventSink = events
+    events(buildOutputDeviceInfo())
+    return nil
+  }
+
+  func onCancel(withArguments arguments: Any?) -> FlutterError? {
+    eventSink = nil
+    return nil
+  }
+
+  @objc private func handleRouteChange() {
+    eventSink?(buildOutputDeviceInfo())
+  }
+
+  private func buildAudioFileInfo(filePath: String) -> [String: Any?] {
+    let url = URL(fileURLWithPath: filePath)
+    let asset = AVURLAsset(url: url)
+    let audioTracks = asset.tracks(withMediaType: .audio)
+    guard let track = audioTracks.first else {
+      return [
+        "codec": "Unknown",
+        "container": "Unknown",
+        "fileSizeBytes": 0,
+        "isHiRes": false,
+        "isLossless": false,
+        "isDsd": false,
+        "isMqa": false,
+        "availabilityReason": "No audio track found."
+      ]
+    }
+
+    let description = track.formatDescriptions.first as! CMAudioFormatDescription
+    let basic = CMAudioFormatDescriptionGetStreamBasicDescription(description)?.pointee
+    let sampleRate = basic.map { Int($0.mSampleRate.rounded()) }
+    let channels = basic.map { Int($0.mChannelsPerFrame) }
+    let bitDepth = basic?.mBitsPerChannel == 0 ? nil : basic.map { Int($0.mBitsPerChannel) }
+    let codec = codecName(from: CMAudioFormatDescriptionGetMediaSubType(description))
+    let durationMs = Int(CMTimeGetSeconds(asset.duration) * 1000)
+    let bitrate = Int(track.estimatedDataRate.rounded())
+    let fileSize =
+      (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) } ?? 0
+
+    let isLossless = ["FLAC", "ALAC", "WAV", "AIFF"].contains(codec)
+    let isHiRes = (bitDepth ?? 0) >= 24 && (sampleRate ?? 0) >= 96_000
+
+    return [
+      "codec": codec,
+      "container": codec,
+      "bitDepth": bitDepth,
+      "sampleRate": sampleRate,
+      "bitrate": bitrate,
+      "channels": channels,
+      "durationMs": durationMs,
+      "fileSizeBytes": fileSize,
+      "isHiRes": isHiRes,
+      "isLossless": isLossless,
+      "isDsd": false,
+      "isMqa": false,
+      "channelLayout": channels == 1 ? "Mono" : "Stereo",
+      "availabilityReason": nil
+    ]
+  }
+
+  private func buildOutputDeviceInfo() -> [String: Any?] {
+    let session = AVAudioSession.sharedInstance()
+    let route = session.currentRoute
+    let output = route.outputs.first
+    let portType = output?.portType.rawValue ?? "unknown"
+    let transport = transportLabel(portType)
+
+    return [
+      "deviceType": portType,
+      "deviceName": output?.portName ?? "Unavailable",
+      "manufacturer": nil,
+      "maxSampleRate": Int(session.sampleRate.rounded()),
+      "maxBitDepth": nil,
+      "currentOutputSampleRate": Int(session.sampleRate.rounded()),
+      "currentOutputBitDepth": nil,
+      "channels": Int(session.outputNumberOfChannels),
+      "btCodec": nil,
+      "btCodecBitrate": nil,
+      "usbAudioClass": portType == AVAudioSession.Port.usbAudio.rawValue ? "USB Audio" : nil,
+      "transportLabel": transport,
+      "supportsHiResOutput": session.sampleRate >= 96_000,
+      "availabilityReason": nil
+    ]
+  }
+
+  private func codecName(from subtype: FourCharCode) -> String {
+    switch subtype {
+    case kAudioFormatLinearPCM: return "WAV"
+    case kAudioFormatAppleLossless: return "ALAC"
+    case kAudioFormatMPEGLayer3: return "MP3"
+    case kAudioFormatMPEG4AAC: return "AAC"
+    case kAudioFormatFLAC: return "FLAC"
+    default: return "Audio"
+    }
+  }
+
+  private func transportLabel(_ portType: String) -> String {
+    switch portType {
+    case AVAudioSession.Port.usbAudio.rawValue:
+      return "USB DAC"
+    case AVAudioSession.Port.bluetoothA2DP.rawValue:
+      return "Bluetooth DAC"
+    case AVAudioSession.Port.hdmi.rawValue:
+      return "HDMI Audio"
+    case AVAudioSession.Port.headphones.rawValue:
+      return "Headphones"
+    default:
+      return "Internal DAC"
+    }
+  }
+}
