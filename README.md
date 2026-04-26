@@ -95,7 +95,7 @@ When minimized, the player sits at the bottom of your screen with an ultra-thin 
 
 1. **Clone the repository**
    ```bash
-   git clone https://github.com/yourusername/brutal_beats.git
+   git clone https://github.com/asmitsharma-alt/brutal-beats-app.git
    cd brutal_beats
    ```
 
