@@ -1,42 +1,90 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val releaseSigningPropertiesFile = rootProject.file("key.properties")
+val releaseSigningProperties = Properties()
+if (releaseSigningPropertiesFile.isFile) {
+    releaseSigningPropertiesFile.inputStream().use { input -> releaseSigningProperties.load(input) }
+}
+
+fun releaseSigningValue(propertyName: String, environmentName: String): String? =
+    System.getenv(environmentName)?.trim()?.takeIf(String::isNotEmpty)
+        ?: releaseSigningProperties
+            .getProperty(propertyName)
+            ?.trim()
+            ?.takeIf(String::isNotEmpty)
+
+val releaseSigningValues =
+    mapOf(
+        "storeFile" to releaseSigningValue("storeFile", "BRUTAL_BEATS_STORE_FILE"),
+        "storePassword" to releaseSigningValue("storePassword", "BRUTAL_BEATS_STORE_PASSWORD"),
+        "keyAlias" to releaseSigningValue("keyAlias", "BRUTAL_BEATS_KEY_ALIAS"),
+        "keyPassword" to releaseSigningValue("keyPassword", "BRUTAL_BEATS_KEY_PASSWORD"),
+    )
+val configuredReleaseSigningValues = releaseSigningValues.filterValues { it != null }
+if (configuredReleaseSigningValues.isNotEmpty() &&
+    configuredReleaseSigningValues.size != releaseSigningValues.size
+) {
+    val missingValues = releaseSigningValues.filterValues { it == null }.keys.sorted().joinToString()
+    throw GradleException(
+        "Incomplete release signing configuration. Missing: $missingValues. " +
+            "Set every value in android/key.properties or through the BRUTAL_BEATS_* environment variables.",
+    )
+}
+
+val hasReleaseSigningConfig = configuredReleaseSigningValues.size == releaseSigningValues.size
+val releaseStoreFile =
+    releaseSigningValues["storeFile"]?.let { path ->
+        rootProject.file(path).also { file ->
+            if (!file.isFile) {
+                throw GradleException("Release keystore does not exist: ${file.absolutePath}")
+            }
+        }
+    }
 
 android {
     namespace = "com.brutalbeats.brutal_beats"
     compileSdk = flutter.compileSdkVersion
-    ndkVersion = flutter.ndkVersion
+    ndkVersion = "27.0.12077973"
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_17.toString()
-    }
-
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.brutalbeats.brutal_beats"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
+    signingConfigs {
+        if (hasReleaseSigningConfig) {
+            create("release") {
+                storeFile = requireNotNull(releaseStoreFile)
+                storePassword = requireNotNull(releaseSigningValues["storePassword"])
+                keyAlias = requireNotNull(releaseSigningValues["keyAlias"])
+                keyPassword = requireNotNull(releaseSigningValues["keyPassword"])
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("debug")
+            // Without explicit credentials this variant intentionally stays
+            // unsigned. A release must never inherit the development key.
+            if (hasReleaseSigningConfig) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 }

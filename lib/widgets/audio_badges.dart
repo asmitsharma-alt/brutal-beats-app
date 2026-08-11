@@ -28,6 +28,8 @@ class _AudioBadgeWrapState extends State<AudioBadgeWrap>
     with SingleTickerProviderStateMixin {
   late final AnimationController _shimmerController;
   late final Animation<double> _shimmerAnimation;
+  bool _reduceMotion = false;
+  bool _motionPreferenceLoaded = false;
 
   @override
   void initState() {
@@ -40,7 +42,20 @@ class _AudioBadgeWrapState extends State<AudioBadgeWrap>
       parent: _shimmerController,
       curve: Curves.easeOutCubic,
     );
-    _maybeAnimate();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final changed = !_motionPreferenceLoaded || reduceMotion != _reduceMotion;
+    _motionPreferenceLoaded = true;
+    _reduceMotion = reduceMotion;
+    if (_reduceMotion) {
+      _shimmerController.stop();
+    } else if (changed) {
+      _maybeAnimate();
+    }
   }
 
   @override
@@ -54,6 +69,7 @@ class _AudioBadgeWrapState extends State<AudioBadgeWrap>
   }
 
   void _maybeAnimate() {
+    if (_reduceMotion) return;
     if (!widget.animateOnTrackChange) return;
     if (!(widget.audioInfo?.isHiRes ?? false)) return;
     _shimmerController
@@ -94,8 +110,9 @@ class _AudioBadgeWrapState extends State<AudioBadgeWrap>
       }
     }
 
-    if (widget.outputInfo?.isBitPerfectFor(info) ?? false) {
-      badges.add(const _BadgeSpec('BIT-PERF', Color(0xFF2F9E58)));
+    if (widget.settings.showBitPerfectWarning &&
+        (widget.outputInfo?.systemRateMatches(info) ?? false)) {
+      badges.add(const _BadgeSpec('SYSTEM RATE MATCH', Color(0xFF2F9E58)));
     }
 
     if (badges.isEmpty) return const SizedBox.shrink();
@@ -109,7 +126,7 @@ class _AudioBadgeWrapState extends State<AudioBadgeWrap>
       ],
     );
 
-    if (!widget.animateOnTrackChange) return wrap;
+    if (!widget.animateOnTrackChange || _reduceMotion) return wrap;
 
     return AnimatedBuilder(
       animation: _shimmerAnimation,

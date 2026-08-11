@@ -21,6 +21,7 @@ class EqualizerBars extends StatefulWidget {
 class _EqualizerBarsState extends State<EqualizerBars>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  bool _reduceMotion = false;
 
   @override
   void initState() {
@@ -29,16 +30,38 @@ class _EqualizerBarsState extends State<EqualizerBars>
       vsync: this,
       duration: const Duration(milliseconds: 760),
     );
-    if (widget.active) _controller.repeat();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    if (_reduceMotion == reduceMotion && _controller.isAnimating) return;
+    _reduceMotion = reduceMotion;
+    _syncAnimation();
   }
 
   @override
   void didUpdateWidget(covariant EqualizerBars oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.active && !_controller.isAnimating) {
+    _syncAnimation();
+  }
+
+  void _syncAnimation() {
+    if (_reduceMotion) {
+      _controller
+        ..stop()
+        ..value = 0;
+    } else if (widget.active && !_controller.isAnimating) {
       _controller.repeat();
     } else if (!widget.active && _controller.isAnimating) {
-      _controller.stop();
+      // Glide back to zero so the bars settle at their idle height instead of
+      // freezing mid-bounce.
+      _controller.animateTo(
+        0,
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOut,
+      );
     }
   }
 

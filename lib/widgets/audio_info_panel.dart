@@ -39,7 +39,7 @@ class AudioInfoPanel extends StatelessWidget {
             width: double.infinity,
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.onSurface,
+              color: Theme.of(context).colorScheme.surface,
               border: Border.all(color: Colors.black, width: 3),
               borderRadius: BorderRadius.circular(20),
               boxShadow: AppTheme.hardShadow,
@@ -107,7 +107,7 @@ class AudioInfoPanel extends StatelessWidget {
                           ].where((item) => item.trim().isNotEmpty).join(' • '),
                   ),
                   _InfoLine(
-                    'Out Rate',
+                    'System Rate',
                     outputInfo?.outputRateLabel ?? 'Unavailable',
                   ),
                   _InfoLine(
@@ -118,12 +118,12 @@ class AudioInfoPanel extends StatelessWidget {
                     'Codec',
                     outputInfo == null
                         ? 'Unavailable'
-                        : outputInfo!.isBitPerfectFor(audioInfo)
-                        ? '${outputInfo!.codecLabel} (Bit-Perfect ✓)'
+                        : outputInfo!.systemRateMatches(audioInfo)
+                        ? '${outputInfo!.codecLabel} (System Rate Match)'
                         : audioInfo?.sampleRate == null ||
                               outputInfo!.currentOutputSampleRate == null
                         ? outputInfo!.codecLabel
-                        : '${outputInfo!.codecLabel} (${audioInfo!.sampleRate} → ${outputInfo!.currentOutputSampleRate} Hz)',
+                        : '${outputInfo!.codecLabel} (File ${audioInfo!.sampleRate} / system ${outputInfo!.currentOutputSampleRate} Hz)',
                   ),
                   if ((outputInfo?.btCodec?.isNotEmpty ?? false) ||
                       (outputInfo?.usbAudioClass?.isNotEmpty ?? false))

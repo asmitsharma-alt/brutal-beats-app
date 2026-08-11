@@ -8,17 +8,19 @@ import '../theme/app_theme.dart';
 import 'artwork_tile.dart';
 import 'brutal_button.dart';
 import 'equalizer_bars.dart';
+import 'operation_feedback.dart';
 
 class MiniPlayer extends StatelessWidget {
   const MiniPlayer({super.key});
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
-    final song = music.currentSong;
+    final music = context.read<MusicProvider>();
+    final (song, palette) = context.select(
+      (MusicProvider provider) =>
+          (provider.currentSong, provider.activePalette),
+    );
     if (song == null) return const SizedBox.shrink();
-
-    final palette = music.activePalette;
 
     return GestureDetector(
       onTap: () {
@@ -39,8 +41,7 @@ class MiniPlayer extends StatelessWidget {
                   end: Offset.zero,
                 ).animate(curved),
                 child: FadeTransition(
-                  opacity:
-                      Tween<double>(begin: 0.5, end: 1.0).animate(curved),
+                  opacity: Tween<double>(begin: 0.5, end: 1.0).animate(curved),
                   child: child,
                 ),
               );
@@ -52,134 +53,146 @@ class MiniPlayer extends StatelessWidget {
         final v = d.primaryVelocity ?? 0;
         if (v < -300) {
           HapticFeedback.selectionClick();
-          music.next();
+          runOperationWithFeedback(
+            context,
+            action: 'Could not play the next track',
+            operation: music.next,
+          );
         } else if (v > 300) {
           HapticFeedback.selectionClick();
-          music.previous();
+          runOperationWithFeedback(
+            context,
+            action: 'Could not play the previous track',
+            operation: music.previous,
+          );
         }
       },
-      child: RepaintBoundary(
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-          clipBehavior: Clip.antiAlias,
-          decoration: BoxDecoration(
-            color: palette.green,
-            border: Border.all(color: Colors.black, width: 3),
-            borderRadius: BorderRadius.circular(22),
-            boxShadow: AppTheme.hardShadow,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.all(10),
-                child: Row(
-                  children: [
-                    // Artwork — animated on track change
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 350),
-                      switchInCurve: Curves.easeOutCubic,
-                      transitionBuilder: (child, anim) => FadeTransition(
-                        opacity: anim,
-                        child: ScaleTransition(scale: anim, child: child),
-                      ),
-                      child: ArtworkTile(
-                        key: ValueKey<String>('mini-art-${song.id}'),
-                        song: song,
-                        size: 52,
-                        fallbackColor: palette.yellow,
-                      ),
+      child: Container(
+        margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        clipBehavior: Clip.antiAlias,
+        decoration: BoxDecoration(
+          color: palette.green,
+          border: Border.all(color: Colors.black, width: 3),
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: AppTheme.hardShadow,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(10),
+              child: Row(
+                children: [
+                  // Artwork — animated on track change
+                  AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 350),
+                    switchInCurve: Curves.easeOutCubic,
+                    transitionBuilder: (child, anim) => FadeTransition(
+                      opacity: anim,
+                      child: ScaleTransition(scale: anim, child: child),
                     ),
-                    const SizedBox(width: 10),
-                    // Title & artist — animated slide on track change
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                    child: ArtworkTile(
+                      key: ValueKey<String>('mini-art-${song.id}'),
+                      song: song,
+                      size: 52,
+                      fallbackColor: palette.yellow,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  // Title & artist — animated slide on track change
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 300),
+                          switchInCurve: Curves.easeOutCubic,
+                          transitionBuilder: (child, anim) => FadeTransition(
+                            opacity: anim,
+                            child: SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0.08, 0),
+                                end: Offset.zero,
+                              ).animate(anim),
+                              child: child,
+                            ),
+                          ),
+                          child: Text(
+                            song.title,
+                            key: ValueKey<String>('mt-${song.id}'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.black,
+                              fontSize: 16,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                        AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 300),
+                          switchInCurve: Curves.easeOutCubic,
+                          transitionBuilder: (child, anim) =>
+                              FadeTransition(opacity: anim, child: child),
+                          child: Text(
+                            song.artist,
+                            key: ValueKey<String>('ma-${song.id}'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.black,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  // Single StreamBuilder for playing state — no duplicate
+                  StreamBuilder<bool>(
+                    stream: music.musicService.playingStream,
+                    initialData: music.musicService.isPlaying,
+                    builder: (context, snapshot) {
+                      final playing = snapshot.data ?? false;
+                      return Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 300),
-                            switchInCurve: Curves.easeOutCubic,
-                            transitionBuilder: (child, anim) =>
-                                FadeTransition(
-                              opacity: anim,
-                              child: SlideTransition(
-                                position: Tween<Offset>(
-                                  begin: const Offset(0.08, 0),
-                                  end: Offset.zero,
-                                ).animate(anim),
-                                child: child,
-                              ),
-                            ),
-                            child: Text(
-                              song.title,
-                              key: ValueKey<String>('mt-${song.id}'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.black,
-                                fontSize: 16,
-                                fontWeight: FontWeight.w900,
-                              ),
-                            ),
-                          ),
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 300),
-                            switchInCurve: Curves.easeOutCubic,
-                            transitionBuilder: (child, anim) =>
-                                FadeTransition(opacity: anim, child: child),
-                            child: Text(
-                              song.artist,
-                              key: ValueKey<String>('ma-${song.id}'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.black,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w800,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    // Single StreamBuilder for playing state — no duplicate
-                    StreamBuilder<bool>(
-                      stream: music.musicService.playingStream,
-                      initialData: music.musicService.isPlaying,
-                      builder: (context, snapshot) {
-                        final playing = snapshot.data ?? false;
-                        return Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.only(right: 8),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: RepaintBoundary(
                               child: EqualizerBars(active: playing),
                             ),
-                            BrutalButton(
-                              icon: playing
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                              backgroundColor: palette.pink,
-                              compact: true,
-                              onPressed: () {
-                                HapticFeedback.lightImpact();
-                                context
+                          ),
+                          BrutalButton(
+                            icon: playing
+                                ? Icons.pause_rounded
+                                : Icons.play_arrow_rounded,
+                            semanticLabel: playing ? 'Pause' : 'Play',
+                            backgroundColor: palette.pink,
+                            compact: true,
+                            onPressed: () {
+                              HapticFeedback.lightImpact();
+                              runOperationWithFeedback(
+                                context,
+                                action: 'Could not change playback',
+                                operation: context
                                     .read<MusicProvider>()
-                                    .togglePlayPause();
-                              },
-                            ),
-                          ],
-                        );
-                      },
-                    ),
-                  ],
-                ),
+                                    .togglePlayPause,
+                              );
+                            },
+                          ),
+                        ],
+                      );
+                    },
+                  ),
+                ],
               ),
-              // Live progress strip at bottom edge
-              _MiniProgressStrip(palette: palette),
-            ],
-          ),
+            ),
+            // Live progress strip at bottom edge
+            RepaintBoundary(child: _MiniProgressStrip(palette: palette)),
+          ],
         ),
       ),
     );
@@ -193,7 +206,7 @@ class _MiniProgressStrip extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
+    final music = context.read<MusicProvider>();
     return StreamBuilder<Duration>(
       stream: music.musicService.positionStream,
       initialData: music.musicService.currentPosition,

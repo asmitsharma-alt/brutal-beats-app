@@ -10,17 +10,23 @@ import '../utils/duration_formatter.dart';
 import 'artwork_tile.dart';
 import 'audio_badges.dart';
 import 'brutal_button.dart';
+import 'operation_feedback.dart';
 
 class SongCard extends StatefulWidget {
   const SongCard({
     super.key,
     required this.song,
     required this.queue,
+    this.index,
     this.onAddToPlaylist,
   });
 
   final BrutalSong song;
   final List<BrutalSong> queue;
+
+  /// Position of [song] in the list, used only to pick the card color.
+  /// Passing it avoids an O(queue) scan per card build.
+  final int? index;
   final VoidCallback? onAddToPlaylist;
 
   @override
@@ -29,12 +35,40 @@ class SongCard extends StatefulWidget {
 
 class _SongCardState extends State<SongCard> {
   bool _pressed = false;
+  Future<AudioFileInfo?>? _audioInfoFuture;
+
+  @override
+  void didUpdateWidget(covariant SongCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.song.id != widget.song.id ||
+        oldWidget.song.data != widget.song.data ||
+        oldWidget.song.uri != widget.song.uri) {
+      _audioInfoFuture = null;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
-    final palette = music.activePalette;
-    final index = widget.queue.indexWhere((song) => song.id == widget.song.id);
+    final palette = context.select(
+      (MusicProvider music) => music.activePalette,
+    );
+    final audioDisplaySettings = context.select(
+      (MusicProvider music) => music.audioDisplaySettings,
+    );
+    final outputDeviceInfo = context.select(
+      (MusicProvider music) => music.outputDeviceInfo,
+    );
+    final isFavorite = context.select(
+      (MusicProvider music) => music.isFavorite(widget.song.id),
+    );
+    final audioInfoFuture = audioDisplaySettings.showSongListBadges
+        ? _audioInfoFuture ??= context
+              .read<MusicProvider>()
+              .loadAudioInfoForSong(widget.song)
+        : null;
+    final index =
+        widget.index ??
+        widget.queue.indexWhere((song) => song.id == widget.song.id);
     final color = [
       palette.yellow,
       palette.cyan,
@@ -51,9 +85,13 @@ class _SongCardState extends State<SongCard> {
         onTapUp: (_) => setState(() => _pressed = false),
         onTap: () {
           HapticFeedback.mediumImpact();
-          context.read<MusicProvider>().playSong(
-            widget.song,
-            queue: widget.queue,
+          runOperationWithFeedback(
+            context,
+            action: 'Could not play the track',
+            operation: () => context.read<MusicProvider>().playSong(
+              widget.song,
+              queue: widget.queue,
+            ),
           );
         },
         child: AnimatedContainer(
@@ -79,7 +117,7 @@ class _SongCardState extends State<SongCard> {
               ArtworkTile(
                 song: widget.song,
                 size: 72,
-                fallbackColor: Theme.of(context).colorScheme.onSurface,
+                fallbackColor: Theme.of(context).colorScheme.surface,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -119,18 +157,16 @@ class _SongCardState extends State<SongCard> {
                         fontWeight: FontWeight.w900,
                       ),
                     ),
-                    if (music.audioDisplaySettings.showSongListBadges) ...[
+                    if (audioDisplaySettings.showSongListBadges) ...[
                       const SizedBox(height: 8),
                       FutureBuilder<AudioFileInfo?>(
-                        future: context
-                            .read<MusicProvider>()
-                            .loadAudioInfoForSong(widget.song),
+                        future: audioInfoFuture,
                         builder: (context, snapshot) {
                           return AudioBadgeWrap(
                             songId: widget.song.id,
-                            settings: music.audioDisplaySettings,
+                            settings: audioDisplaySettings,
                             audioInfo: snapshot.data,
-                            outputInfo: music.outputDeviceInfo,
+                            outputInfo: outputDeviceInfo,
                           );
                         },
                       ),
@@ -142,20 +178,35 @@ class _SongCardState extends State<SongCard> {
               Column(
                 children: [
                   BrutalButton(
-                    icon: music.isFavorite(widget.song.id)
+                    icon: isFavorite
                         ? Icons.favorite_rounded
                         : Icons.favorite_border_rounded,
+                    semanticLabel: isFavorite
+                        ? 'Remove ${widget.song.title} from favorites'
+                        : 'Add ${widget.song.title} to favorites',
                     backgroundColor: Colors.white,
                     compact: true,
                     size: 44,
-                    isActive: music.isFavorite(widget.song.id),
-                    onPressed: () => context
-                        .read<MusicProvider>()
-                        .toggleFavorite(widget.song),
+                    isActive: isFavorite,
+                    onPressed: () async {
+                      try {
+                        await context.read<MusicProvider>().toggleFavorite(
+                          widget.song,
+                        );
+                      } catch (error) {
+                        if (!context.mounted) return;
+                        showOperationFailure(
+                          context,
+                          action: 'Could not update favorites',
+                          error: error,
+                        );
+                      }
+                    },
                   ),
                   const SizedBox(height: 8),
                   BrutalButton(
                     icon: Icons.playlist_add_rounded,
+                    semanticLabel: 'Add ${widget.song.title} to a playlist',
                     backgroundColor: Colors.white,
                     compact: true,
                     size: 44,

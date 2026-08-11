@@ -28,6 +28,7 @@ class BrutalPalette {
 
 class AppTheme {
   static const black = Color(0xFF101010);
+  static const darkBackground = Color(0xFF18181B);
 
   static const palettes = [
     BrutalPalette(
@@ -57,7 +58,7 @@ class AppTheme {
     BrutalPalette(
       name: 'Night Gig',
       background: Color(0xFF18181B),
-      surface: Color(0xFF24242A),
+      surface: Color(0xFFF4F1E8),
       text: Color(0xFFFDFDFD),
       yellow: Color(0xFFFFD94A),
       pink: Color(0xFFFF4F8B),
@@ -81,36 +82,42 @@ class AppTheme {
     required bool isDark,
     required BrutalPalette palette,
   }) {
+    // Accent palettes can be intentionally bright. Dark mode therefore uses a
+    // genuinely dark canvas instead of pairing white default text with (for
+    // example) Poster Pop's yellow background. Light mode retains each
+    // palette's canvas and derives its foreground, which also keeps Night Gig
+    // readable when it is selected independently of the brightness setting.
+    final scaffoldBackground = isDark ? darkBackground : palette.background;
+    final scaffoldForeground = _contrastForeground(scaffoldBackground);
+    // 0.179 is the luminance crossover where black and white have equal
+    // WCAG contrast. Choose the side with the stronger contrast.
+    final surfaceForeground = _contrastForeground(palette.surface);
     final colorScheme = ColorScheme.fromSeed(
       seedColor: palette.pink,
       brightness: isDark ? Brightness.dark : Brightness.light,
       primary: palette.pink,
       secondary: palette.cyan,
       tertiary: palette.green,
-      surface: isDark ? palette.background : palette.surface,
-      onSurface: isDark ? palette.surface : Colors.white,
+      surface: palette.surface,
+      onSurface: surfaceForeground,
     );
 
-    final baseText =
-        TextTheme(
-          displayLarge: _textStyle(42, FontWeight.w900),
-          headlineLarge: _textStyle(34, FontWeight.w900),
-          headlineMedium: _textStyle(28, FontWeight.w900),
-          titleLarge: _textStyle(22, FontWeight.w900),
-          titleMedium: _textStyle(18, FontWeight.w900),
-          bodyLarge: _textStyle(16, FontWeight.w800),
-          bodyMedium: _textStyle(14, FontWeight.w700),
-          labelLarge: _textStyle(14, FontWeight.w900),
-        ).apply(
-          bodyColor: isDark ? Colors.white : black,
-          displayColor: isDark ? Colors.white : black,
-        );
+    final baseText = TextTheme(
+      displayLarge: _textStyle(42, FontWeight.w900),
+      headlineLarge: _textStyle(34, FontWeight.w900),
+      headlineMedium: _textStyle(28, FontWeight.w900),
+      titleLarge: _textStyle(22, FontWeight.w900),
+      titleMedium: _textStyle(18, FontWeight.w900),
+      bodyLarge: _textStyle(16, FontWeight.w800),
+      bodyMedium: _textStyle(14, FontWeight.w700),
+      labelLarge: _textStyle(14, FontWeight.w900),
+    ).apply(bodyColor: scaffoldForeground, displayColor: scaffoldForeground);
 
     return ThemeData(
       useMaterial3: true,
       brightness: isDark ? Brightness.dark : Brightness.light,
       colorScheme: colorScheme,
-      scaffoldBackgroundColor: isDark ? palette.background : palette.background,
+      scaffoldBackgroundColor: scaffoldBackground,
       fontFamily: 'Roboto',
       textTheme: baseText,
       splashFactory: NoSplash.splashFactory,
@@ -144,5 +151,9 @@ class AppTheme {
       letterSpacing: 0,
       height: 1.08,
     );
+  }
+
+  static Color _contrastForeground(Color background) {
+    return background.computeLuminance() > 0.179 ? black : Colors.white;
   }
 }

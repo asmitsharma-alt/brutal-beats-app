@@ -12,6 +12,7 @@ class BrutalSong {
     required this.artworkId,
     required this.fileExtension,
     this.imageUrl = '',
+    this.dateAdded,
   });
 
   factory BrutalSong.fromAudio(query.SongModel song) {
@@ -32,6 +33,7 @@ class BrutalSong {
       data: song.data,
       artworkId: song.id,
       fileExtension: song.fileExtension.toLowerCase(),
+      dateAdded: _dateAddedFromMediaStore(song.dateAdded),
     );
   }
 
@@ -103,6 +105,13 @@ class BrutalSong {
       artworkId: json['artworkId'] as int,
       fileExtension: json['fileExtension'] as String,
       imageUrl: json['imageUrl'] as String? ?? '',
+      dateAdded: switch (json['dateAddedMs']) {
+        int value when value >= 0 => DateTime.fromMillisecondsSinceEpoch(
+          value,
+          isUtc: true,
+        ),
+        _ => null,
+      },
     );
   }
 
@@ -116,6 +125,23 @@ class BrutalSong {
   final int artworkId;
   final String fileExtension;
   final String imageUrl;
+  final DateTime? dateAdded;
+
+  BrutalSong copyWith({String? imageUrl}) {
+    return BrutalSong(
+      id: id,
+      title: title,
+      artist: artist,
+      album: album,
+      duration: duration,
+      uri: uri,
+      data: data,
+      artworkId: artworkId,
+      fileExtension: fileExtension,
+      imageUrl: imageUrl ?? this.imageUrl,
+      dateAdded: dateAdded,
+    );
+  }
 
   Map<String, dynamic> toJson() {
     return {
@@ -129,6 +155,7 @@ class BrutalSong {
       'artworkId': artworkId,
       'fileExtension': fileExtension,
       'imageUrl': imageUrl,
+      'dateAddedMs': dateAdded?.toUtc().millisecondsSinceEpoch,
     };
   }
 
@@ -142,6 +169,18 @@ class BrutalSong {
 
   static String _cleanText(Object? value) {
     return (value ?? '').toString().replaceAll('&amp;', '&').trim();
+  }
+
+  static DateTime? _dateAddedFromMediaStore(int? value) {
+    if (value == null || value <= 0) return null;
+    // Android MediaStore exposes DATE_ADDED in epoch seconds. Keep a
+    // millisecond fallback for vendor implementations that already scale it.
+    final milliseconds = value > 100000000000 ? value : value * 1000;
+    try {
+      return DateTime.fromMillisecondsSinceEpoch(milliseconds, isUtc: true);
+    } on ArgumentError {
+      return null;
+    }
   }
 
   static String _bestStreamUrl(Map<String, dynamic> json) {
@@ -162,9 +201,7 @@ class BrutalSong {
     }
 
     // 2. Direct string fields.
-    final direct = _cleanText(
-      json['media_url'] ?? json['media_preview_url'],
-    );
+    final direct = _cleanText(json['media_url'] ?? json['media_preview_url']);
     if (direct.isNotEmpty) return direct;
 
     // 3. download_url as a plain string.
@@ -227,7 +264,7 @@ class BrutalSong {
   static String _namesFromArtistList(Object? value) {
     if (value is! List) return '';
     return value
-        .whereType<Map>()
+        .whereType<Map<Object?, Object?>>()
         .map((artist) => _cleanText(artist['name']))
         .where((name) => name.isNotEmpty)
         .toSet()
@@ -244,8 +281,14 @@ class BrutalSong {
   }
 
   static String _preferHttps(String value) {
-    return value.startsWith('http://')
-        ? value.replaceFirst('http://', 'https://')
-        : value;
+    var candidate = value.trim();
+    if (candidate.startsWith('//')) candidate = 'https:$candidate';
+    if (candidate.startsWith('http://')) {
+      candidate = candidate.replaceFirst('http://', 'https://');
+    }
+    final uri = Uri.tryParse(candidate);
+    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty
+        ? candidate
+        : '';
   }
 }

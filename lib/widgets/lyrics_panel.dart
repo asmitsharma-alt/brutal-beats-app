@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -147,8 +148,9 @@ class _LyricsContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
-    final palette = music.activePalette;
+    final palette = context.select(
+      (MusicProvider music) => music.activePalette,
+    );
     final textColor =
         Theme.of(context).textTheme.bodyLarge?.color ?? Colors.black;
 
@@ -231,52 +233,56 @@ class _SyncedLyricsView extends StatefulWidget {
 
 class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
   final ScrollController _scrollController = ScrollController();
-  late List<GlobalKey> _lineKeys;
+  final Map<int, BuildContext> _mountedLineContexts = <int, BuildContext>{};
+  late Stream<int> _activeIndexStream;
   Timer? _resyncTimer;
   int _currentActiveIndex = -1;
+  int _syncGeneration = 0;
   bool _manualScrollInProgress = false;
 
   @override
   void initState() {
     super.initState();
-    _lineKeys = List.generate(widget.lyrics.lines.length, (_) => GlobalKey());
+    _configureActiveIndexStream();
   }
 
   @override
   void didUpdateWidget(covariant _SyncedLyricsView oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.song.id != widget.song.id ||
-        oldWidget.lyrics.lines.length != widget.lyrics.lines.length) {
-      _lineKeys = List.generate(widget.lyrics.lines.length, (_) => GlobalKey());
+        !identical(oldWidget.lyrics, widget.lyrics)) {
+      _configureActiveIndexStream();
+      _mountedLineContexts.clear();
       _currentActiveIndex = -1;
+      _syncGeneration++;
       _manualScrollInProgress = false;
       _resyncTimer?.cancel();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _scrollController.hasClients) {
+          _scrollController.jumpTo(0);
+        }
+      });
     }
   }
 
   @override
   void dispose() {
     _resyncTimer?.cancel();
+    _mountedLineContexts.clear();
     _scrollController.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
     final textColor =
         Theme.of(context).textTheme.bodyLarge?.color ?? Colors.black;
 
-    return StreamBuilder<Duration>(
-      stream: music.musicService.positionStream,
-      initialData: music.musicService.currentPosition,
+    return StreamBuilder<int>(
+      stream: _activeIndexStream,
+      initialData: _activeIndexForCurrentPosition(),
       builder: (context, snapshot) {
-        final activeIndex = music.currentSong?.id == widget.song.id
-            ? _activeLineIndex(
-                widget.lyrics.lines,
-                snapshot.data ?? Duration.zero,
-              )
-            : -1;
+        final activeIndex = snapshot.data ?? -1;
 
         if (activeIndex != _currentActiveIndex) {
           _currentActiveIndex = activeIndex;
@@ -290,6 +296,7 @@ class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
               _queueSync();
             } else {
               _manualScrollInProgress = true;
+              _syncGeneration++;
               _resyncTimer?.cancel();
             }
             return false;
@@ -302,21 +309,27 @@ class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
               final line = widget.lyrics.lines[index];
               final isActive = index == activeIndex;
               final isPassed = index < activeIndex;
+              final positionStream = context.read<MusicProvider>().musicService.positionStream;
 
-              return Padding(
-                key: _lineKeys[index],
-                padding: const EdgeInsets.only(bottom: 12),
-                child: AnimatedDefaultTextStyle(
-                  duration: const Duration(milliseconds: 180),
-                  style: TextStyle(
-                    color: isActive
-                        ? widget.activeColor
-                        : textColor.withValues(alpha: isPassed ? 0.7 : 0.52),
-                    fontSize: isActive ? 26 : 21,
-                    fontWeight: isActive ? FontWeight.w900 : FontWeight.w700,
-                    height: 1.42,
+              return _MountedLyricsLine(
+                index: index,
+                onMounted: _registerLineContext,
+                onUnmounted: _unregisterLineContext,
+                child: InkWell(
+                  onTap: () {
+                    if (line.start != null) {
+                      context.read<MusicProvider>().musicService.seek(line.start!);
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(8),
+                  child: _KaraokeLineWidget(
+                    line: line,
+                    isActive: isActive,
+                    isPassed: isPassed,
+                    activeColor: widget.activeColor,
+                    textColor: textColor,
+                    positionStream: positionStream,
                   ),
-                  child: Text(line.text),
                 ),
               );
             },
@@ -327,48 +340,309 @@ class _SyncedLyricsViewState extends State<_SyncedLyricsView> {
   }
 
   void _queueSync({bool immediate = false}) {
-    if (_currentActiveIndex < 0 || _currentActiveIndex >= _lineKeys.length) {
+    if (_currentActiveIndex < 0 ||
+        _currentActiveIndex >= widget.lyrics.lines.length) {
       return;
     }
 
     _resyncTimer?.cancel();
+    final index = _currentActiveIndex;
+    final generation = ++_syncGeneration;
     if (immediate) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        _ensureVisible(_currentActiveIndex);
+        if (mounted && generation == _syncGeneration) {
+          unawaited(_ensureVisible(index, generation));
+        }
       });
       return;
     }
 
     _resyncTimer = Timer(const Duration(milliseconds: 900), () {
-      if (!mounted) return;
-      _ensureVisible(_currentActiveIndex);
+      if (!mounted || generation != _syncGeneration) return;
+      unawaited(_ensureVisible(index, generation));
     });
   }
 
-  void _ensureVisible(int index) {
-    if (!mounted || index < 0 || index >= _lineKeys.length) return;
-    final targetContext = _lineKeys[index].currentContext;
-    if (targetContext == null) return;
+  Future<void> _ensureVisible(int index, int generation) async {
+    if (!mounted ||
+        generation != _syncGeneration ||
+        index < 0 ||
+        index >= widget.lyrics.lines.length ||
+        _manualScrollInProgress) {
+      return;
+    }
 
-    Scrollable.ensureVisible(
-      targetContext,
-      alignment: 0.36,
-      duration: const Duration(milliseconds: 360),
-      curve: Curves.easeOutCubic,
+    var targetContext = _mountedLineContexts[index];
+    if (targetContext == null && _scrollController.hasClients) {
+      final position = _scrollController.position;
+      if (position.hasContentDimensions && position.maxScrollExtent > 0) {
+        // ListView only builds nearby rows. Move close enough to materialize a
+        // distant active line before asking ensureVisible for exact alignment.
+        final denominator = math.max(1, widget.lyrics.lines.length - 1);
+        final fraction = index / denominator;
+        final estimatedOffset = (position.maxScrollExtent * fraction)
+            .clamp(0.0, position.maxScrollExtent)
+            .toDouble();
+        try {
+          await _scrollController.animateTo(
+            estimatedOffset,
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
+          );
+        } catch (_) {
+          return;
+        }
+        if (!mounted ||
+            generation != _syncGeneration ||
+            _manualScrollInProgress) {
+          return;
+        }
+        targetContext = _mountedLineContexts[index];
+      }
+    }
+
+    if (targetContext == null || !targetContext.mounted) return;
+    try {
+      await Scrollable.ensureVisible(
+        targetContext,
+        alignment: 0.36,
+        duration: const Duration(milliseconds: 360),
+        curve: Curves.easeOutCubic,
+      );
+    } catch (_) {
+      // A route or song change can detach the target during the animation.
+    }
+  }
+
+  void _configureActiveIndexStream() {
+    final music = context.read<MusicProvider>();
+    _activeIndexStream = music.musicService.positionStream
+        .map(
+          (position) => music.currentSong?.id == widget.song.id
+              ? activeLyricsLineIndex(widget.lyrics.lines, position)
+              : -1,
+        )
+        .distinct();
+  }
+
+  int _activeIndexForCurrentPosition() {
+    final music = context.read<MusicProvider>();
+    if (music.currentSong?.id != widget.song.id) return -1;
+    return activeLyricsLineIndex(
+      widget.lyrics.lines,
+      music.musicService.currentPosition,
     );
   }
 
-  int _activeLineIndex(List<LyricsLine> lines, Duration position) {
-    var active = -1;
-    for (var index = 0; index < lines.length; index++) {
-      final start = lines[index].start;
-      if (start == null) continue;
-      if (position >= start) {
-        active = index;
-        continue;
-      }
-      break;
+  void _registerLineContext(int index, BuildContext context) {
+    _mountedLineContexts[index] = context;
+  }
+
+  void _unregisterLineContext(int index, BuildContext context) {
+    if (identical(_mountedLineContexts[index], context)) {
+      _mountedLineContexts.remove(index);
     }
-    return active;
+  }
+}
+
+typedef _LyricsLineContextCallback =
+    void Function(int index, BuildContext context);
+
+/// Registers only rows materialized by the lazy list. Unlike one GlobalKey per
+/// lyric line, this map stays proportional to the visible/cache window even for
+/// the maximum accepted 20,000-line document.
+class _MountedLyricsLine extends StatefulWidget {
+  const _MountedLyricsLine({
+    required this.index,
+    required this.onMounted,
+    required this.onUnmounted,
+    required this.child,
+  });
+
+  final int index;
+  final _LyricsLineContextCallback onMounted;
+  final _LyricsLineContextCallback onUnmounted;
+  final Widget child;
+
+  @override
+  State<_MountedLyricsLine> createState() => _MountedLyricsLineState();
+}
+
+class _MountedLyricsLineState extends State<_MountedLyricsLine> {
+  @override
+  void didUpdateWidget(covariant _MountedLyricsLine oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.index != widget.index) {
+      oldWidget.onUnmounted(oldWidget.index, context);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.onUnmounted(widget.index, context);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    widget.onMounted(widget.index, context);
+    return widget.child;
+  }
+}
+
+/// Returns the last timed line at or before [position] in O(log n).
+///
+/// Synced lyric documents are timestamp-sorted by [LyricsDocument]. Null
+/// timestamps, which do not occur in parsed synced documents, sort after timed
+/// lines for defensive callers.
+@visibleForTesting
+int activeLyricsLineIndex(List<LyricsLine> lines, Duration position) {
+  var lower = 0;
+  var upper = lines.length;
+  final positionMicroseconds = position.inMicroseconds;
+
+  while (lower < upper) {
+    final middle = lower + ((upper - lower) >> 1);
+    final start = lines[middle].start;
+    if (start != null && start.inMicroseconds <= positionMicroseconds) {
+      lower = middle + 1;
+    } else {
+      upper = middle;
+    }
+  }
+
+  return lower - 1;
+}
+
+class _KaraokeLineWidget extends StatelessWidget {
+  const _KaraokeLineWidget({
+    required this.line,
+    required this.isActive,
+    required this.isPassed,
+    required this.activeColor,
+    required this.textColor,
+    required this.positionStream,
+  });
+
+  final LyricsLine line;
+  final bool isActive;
+  final bool isPassed;
+  final Color activeColor;
+  final Color textColor;
+  final Stream<Duration> positionStream;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!isActive || !line.hasWordSync) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: AnimatedDefaultTextStyle(
+          duration: const Duration(milliseconds: 180),
+          style: TextStyle(
+            color: isActive
+                ? activeColor
+                : textColor.withValues(alpha: isPassed ? 0.7 : 0.52),
+            fontSize: isActive ? 26 : 21,
+            fontWeight: isActive ? FontWeight.w900 : FontWeight.w700,
+            height: 1.42,
+          ),
+          child: Text(line.text),
+        ),
+      );
+    }
+
+    return StreamBuilder<Duration>(
+      stream: positionStream,
+      builder: (context, snapshot) {
+        final position = snapshot.data ?? Duration.zero;
+
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              for (final word in line.words)
+                _KaraokeWord(
+                  word: word,
+                  position: position,
+                  activeColor: activeColor,
+                  textColor: textColor,
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _KaraokeWord extends StatelessWidget {
+  const _KaraokeWord({
+    required this.word,
+    required this.position,
+    required this.activeColor,
+    required this.textColor,
+  });
+
+  final LyricsWord word;
+  final Duration position;
+  final Color activeColor;
+  final Color textColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final isWordActive = position >= word.start &&
+        (word.end == null || position <= word.end!);
+    final isWordPassed = word.end != null && position > word.end!;
+
+    final color = isWordActive
+        ? activeColor
+        : isWordPassed
+            ? textColor.withValues(alpha: 0.95)
+            : textColor.withValues(alpha: 0.45);
+
+    final fontSize = isWordActive ? 27.0 : 22.0;
+    final fontWeight = isWordActive
+        ? FontWeight.w900
+        : isWordPassed
+            ? FontWeight.w800
+            : FontWeight.w600;
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 100),
+      padding: EdgeInsets.symmetric(
+        horizontal: isWordActive ? 6 : 2,
+        vertical: isWordActive ? 3 : 0,
+      ),
+      decoration: BoxDecoration(
+        color: isWordActive
+            ? activeColor.withValues(alpha: 0.2)
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        border: isWordActive
+            ? Border.all(color: activeColor.withValues(alpha: 0.6), width: 1.5)
+            : null,
+      ),
+      child: AnimatedDefaultTextStyle(
+        duration: const Duration(milliseconds: 100),
+        style: TextStyle(
+          color: color,
+          fontSize: fontSize,
+          fontWeight: fontWeight,
+          height: 1.35,
+          shadows: isWordActive
+              ? [
+                  Shadow(
+                    color: activeColor.withValues(alpha: 0.6),
+                    blurRadius: 8,
+                  ),
+                ]
+              : null,
+        ),
+        child: Text(word.text),
+      ),
+    );
   }
 }

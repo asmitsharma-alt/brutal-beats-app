@@ -54,16 +54,13 @@ class OutputDeviceInfo {
 
   bool get isAvailable => availabilityReason == null;
 
-  bool isBitPerfectFor(AudioFileInfo? fileInfo) {
+  /// Whether the file rate matches Android's reported system mix/default rate.
+  ///
+  /// This is not proof of a bit-perfect or routed AudioTrack format.
+  bool systemRateMatches(AudioFileInfo? fileInfo) {
     if (fileInfo == null || fileInfo.sampleRate == null) return false;
     if (currentOutputSampleRate == null) return false;
-    if (fileInfo.sampleRate != currentOutputSampleRate) return false;
-    final fileBits = fileInfo.bitDepth;
-    final outBits = currentOutputBitDepth;
-    if (fileBits != null && outBits != null && outBits < fileBits) {
-      return false;
-    }
-    return true;
+    return fileInfo.sampleRate == currentOutputSampleRate;
   }
 
   String get outputRateLabel {
@@ -87,7 +84,7 @@ class OutputDeviceInfo {
 
   String get codecLabel {
     if (btCodec == null || btCodec!.isEmpty) {
-      return isBitPerfectFor(null) ? 'PCM' : 'PCM';
+      return 'PCM';
     }
     final bitrate = btCodecBitrate == null ? '' : ' ${btCodecBitrate}kbps';
     return '${btCodec!}$bitrate';

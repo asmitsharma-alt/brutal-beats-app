@@ -9,19 +9,24 @@ class BrutalButton extends StatefulWidget {
     required this.icon,
     required this.backgroundColor,
     this.label,
+    this.semanticLabel,
     this.onPressed,
     this.foregroundColor = Colors.black,
-    this.size = 54,
+    this.size,
     this.compact = false,
     this.isActive = false,
   });
 
   final IconData icon;
   final String? label;
+  final String? semanticLabel;
   final VoidCallback? onPressed;
   final Color backgroundColor;
   final Color foregroundColor;
-  final double size;
+
+  /// Explicit square/height dimension. Defaults to 48 when compact and 54
+  /// otherwise.
+  final double? size;
   final bool compact;
   final bool isActive;
 
@@ -40,7 +45,7 @@ class _BrutalButtonState extends State<BrutalButton> {
   @override
   Widget build(BuildContext context) {
     final hasLabel = widget.label != null && widget.label!.isNotEmpty;
-    final height = widget.compact ? 48.0 : widget.size;
+    final height = widget.size ?? (widget.compact ? 48.0 : 54.0);
     final color = widget.onPressed == null
         ? Colors.grey.shade400
         : widget.isActive
@@ -49,7 +54,8 @@ class _BrutalButtonState extends State<BrutalButton> {
 
     return Semantics(
       button: true,
-      label: widget.label,
+      enabled: widget.onPressed != null,
+      label: widget.semanticLabel ?? widget.label,
       child: GestureDetector(
         onTapDown: (_) => _setPressed(true),
         onTapCancel: () => _setPressed(false),

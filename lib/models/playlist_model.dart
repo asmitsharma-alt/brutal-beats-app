@@ -1,10 +1,10 @@
 class PlaylistModel {
-  const PlaylistModel({
+  PlaylistModel({
     required this.id,
     required this.name,
-    required this.songIds,
+    required List<String> songIds,
     required this.createdAt,
-  });
+  }) : songIds = List<String>.unmodifiable(songIds);
 
   factory PlaylistModel.fromJson(Map<String, dynamic> json) {
     return PlaylistModel(
@@ -38,8 +38,8 @@ class PlaylistModel {
     return {
       'id': id,
       'name': name,
-      'songIds': songIds,
-      'createdAt': createdAt.toIso8601String(),
+      'songIds': List<String>.of(songIds),
+      'createdAt': createdAt.toUtc().toIso8601String(),
     };
   }
 }

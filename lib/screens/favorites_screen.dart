@@ -16,7 +16,6 @@ class FavoritesScreen extends StatelessWidget {
     final songs = music.favoriteSongs;
 
     return CustomScrollView(
-      cacheExtent: 900,
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
@@ -83,6 +82,7 @@ class FavoritesScreen extends StatelessWidget {
                   key: ValueKey(song.id),
                   song: song,
                   queue: songs,
+                  index: index,
                   onAddToPlaylist: () => showAddToPlaylistSheet(context, song),
                 );
               },

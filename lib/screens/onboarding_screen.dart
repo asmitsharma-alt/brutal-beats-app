@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../providers/music_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brutal_button.dart';
+import '../widgets/operation_feedback.dart';
 import 'app_shell.dart';
 
 class OnboardingScreen extends StatefulWidget {
@@ -18,6 +19,7 @@ class OnboardingScreen extends StatefulWidget {
 class _OnboardingScreenState extends State<OnboardingScreen> {
   final PageController _pageController = PageController();
   int _pageIndex = 0;
+  bool _finishing = false;
 
   static const _steps = [
     (
@@ -94,17 +96,18 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
             children: [
               Row(
                 children: [
-                  Text(
-                    'How To Use Brutal Beats',
-                    style: theme.textTheme.titleLarge,
+                  Expanded(
+                    child: Text(
+                      'How To Use Brutal Beats',
+                      style: theme.textTheme.titleLarge,
+                    ),
                   ),
-                  const Spacer(),
+                  const SizedBox(width: 8),
                   TextButton(
-                    onPressed: _finish,
-                    child: const Text(
+                    onPressed: _finishing ? null : _finish,
+                    child: Text(
                       'Skip',
-                      style: TextStyle(
-                        color: Colors.black,
+                      style: theme.textTheme.labelLarge?.copyWith(
                         fontWeight: FontWeight.w900,
                       ),
                     ),
@@ -137,72 +140,81 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                         borderRadius: BorderRadius.circular(30),
                         boxShadow: AppTheme.hardShadow,
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Container(
-                            width: 74,
-                            height: 74,
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              border: Border.all(color: Colors.black, width: 4),
-                              borderRadius: BorderRadius.circular(22),
-                            ),
-                            child: Icon(
-                              step.icon,
-                              size: 42,
-                              color: Colors.black,
-                            ),
-                          ),
-                          const SizedBox(height: 20),
-                          Text(
-                            step.title,
-                            style: const TextStyle(
-                              color: Colors.black,
-                              fontSize: 30,
-                              fontWeight: FontWeight.w900,
-                              height: 1.02,
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            step.body,
-                            style: const TextStyle(
-                              color: Colors.black,
-                              fontSize: 16,
-                              fontWeight: FontWeight.w800,
-                              height: 1.35,
-                            ),
-                          ),
-                          const Spacer(),
-                          Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              border: Border.all(color: Colors.black, width: 3),
-                              borderRadius: BorderRadius.circular(20),
-                            ),
-                            child: Text(
-                              switch (index) {
-                                0 =>
-                                  'Tip: If the library looks empty, tap the ⚙ permission prompt or go to Settings → Music folders and add your music directory.',
-                                1 =>
-                                  'Tip: The heart icon in the top-right of the player always shows the current favourite status — watch it change after a double-tap.',
-                                2 =>
-                                  'Tip: Landscape lyrics mode works best with the phone rotated. The app detects orientation automatically — no setting needed.',
-                                _ =>
-                                  'Tip: You can reopen this guide from Settings → App guide at any time.',
-                              },
-                              style: const TextStyle(
+                      child: SingleChildScrollView(
+                        primary: false,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Container(
+                              width: 74,
+                              height: 74,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                border: Border.all(
+                                  color: Colors.black,
+                                  width: 4,
+                                ),
+                                borderRadius: BorderRadius.circular(22),
+                              ),
+                              child: Icon(
+                                step.icon,
+                                size: 42,
                                 color: Colors.black,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w900,
-                                height: 1.3,
                               ),
                             ),
-                          ),
-                        ],
+                            const SizedBox(height: 20),
+                            Text(
+                              step.title,
+                              style: const TextStyle(
+                                color: Colors.black,
+                                fontSize: 30,
+                                fontWeight: FontWeight.w900,
+                                height: 1.02,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              step.body,
+                              style: const TextStyle(
+                                color: Colors.black,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                height: 1.35,
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(14),
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                border: Border.all(
+                                  color: Colors.black,
+                                  width: 3,
+                                ),
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Text(
+                                switch (index) {
+                                  0 =>
+                                    'Tip: If the library looks empty, tap the ⚙ permission prompt or go to Settings → Music folders and add your music directory.',
+                                  1 =>
+                                    'Tip: The heart icon in the top-right of the player always shows the current favourite status — watch it change after a double-tap.',
+                                  2 =>
+                                    'Tip: Landscape lyrics mode works best with the phone rotated. The app detects orientation automatically — no setting needed.',
+                                  _ =>
+                                    'Tip: You can reopen this guide from Settings → App guide at any time.',
+                                },
+                                style: const TextStyle(
+                                  color: Colors.black,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w900,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     );
                   },
@@ -251,7 +263,7 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
                       label: isLastPage ? 'Start Listening' : 'Next',
                       backgroundColor: palette.orange,
                       onPressed: isLastPage
-                          ? _finish
+                          ? (_finishing ? null : _finish)
                           : () => _pageController.nextPage(
                               duration: const Duration(milliseconds: 240),
                               curve: Curves.easeOutCubic,
@@ -268,9 +280,26 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   }
 
   Future<void> _finish() async {
+    if (_finishing) return;
+    setState(() => _finishing = true);
+
+    if (!widget.markSeenOnFinish) {
+      Navigator.of(context).pop();
+      return;
+    }
+
     final music = context.read<MusicProvider>();
-    if (widget.markSeenOnFinish) {
+    try {
       await music.completeOnboarding();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _finishing = false);
+      showOperationFailure(
+        context,
+        action: 'Could not save onboarding progress',
+        error: error,
+      );
+      return;
     }
     if (!mounted) return;
     Navigator.of(context).pushReplacement(

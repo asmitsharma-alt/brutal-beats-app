@@ -8,10 +8,12 @@ import 'package:provider/provider.dart';
 
 import '../models/song_model.dart';
 import '../providers/music_provider.dart';
+import '../services/music_service.dart';
 import '../theme/app_theme.dart';
 import '../utils/duration_formatter.dart';
 import '../widgets/artwork_tile.dart';
 import '../widgets/lyrics_panel.dart';
+import '../widgets/operation_feedback.dart';
 import 'player_landscape.dart';
 
 class PlayerScreen extends StatefulWidget {
@@ -36,52 +38,43 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
-    final song = music.currentSong;
-    final palette = music.activePalette;
+    final (song, palette) = context.select(
+      (MusicProvider m) => (m.currentSong, m.activePalette),
+    );
     final theme = Theme.of(context);
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
-      body: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        onVerticalDragEnd: (details) {
-          final velocity = details.primaryVelocity ?? 0;
-          if (velocity < -350) _openQueue(context);
-        },
-        child: Stack(
-          children: [
-            if (song != null)
-              RepaintBoundary(
-                child: _PlayerBackdrop(song: song, palette: palette),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final useWideLayout =
+              constraints.maxWidth >= 700 &&
+              constraints.maxWidth > constraints.maxHeight;
+          return Stack(
+            children: [
+              if (song != null) _PlayerBackdrop(song: song, palette: palette),
+              SafeArea(
+                child: song == null
+                    ? const _NoSong()
+                    : useWideLayout
+                    ? LandscapePlayerLayout(song: song)
+                    : _PortraitLayout(song: song),
               ),
-            SafeArea(
-              child: song == null
-                  ? const _NoSong()
-                  : OrientationBuilder(
-                      builder: (context, orientation) {
-                        return orientation == Orientation.landscape
-                            ? LandscapePlayerLayout(song: song)
-                            : _PortraitLayout(song: song);
-                      },
+              if (song != null && !useWideLayout)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: SafeArea(
+                    child: _SwipeQueueHint(
+                      palette: palette,
+                      onTap: () => _openQueue(context),
                     ),
-            ),
-            // Swipe-up hint — portrait only
-            if (song != null &&
-                MediaQuery.orientationOf(context) == Orientation.portrait)
-              Positioned(
-                left: 0,
-                right: 0,
-                bottom: 0,
-                child: SafeArea(
-                  child: _SwipeQueueHint(
-                    palette: palette,
-                    onTap: () => _openQueue(context),
                   ),
                 ),
-              ),
-          ],
-        ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -129,8 +122,6 @@ class _PortraitLayoutState extends State<_PortraitLayout>
     }
   }
 
-
-
   @override
   void dispose() {
     _tapPulse.dispose();
@@ -143,11 +134,19 @@ class _PortraitLayoutState extends State<_PortraitLayout>
     if (v < -280) {
       HapticFeedback.selectionClick();
       setState(() => _slideDir = 1);
-      m.next();
+      runOperationWithFeedback(
+        context,
+        action: 'Could not play the next track',
+        operation: m.next,
+      );
     } else if (v > 280) {
       HapticFeedback.selectionClick();
       setState(() => _slideDir = -1);
-      m.previous();
+      runOperationWithFeedback(
+        context,
+        action: 'Could not play the previous track',
+        operation: m.previous,
+      );
     }
   }
 
@@ -157,18 +156,46 @@ class _PortraitLayoutState extends State<_PortraitLayout>
       await _tapPulse.forward();
       if (mounted) _tapPulse.reverse();
     } on TickerCanceled catch (_) {}
-    if (mounted) m.togglePlayPause();
+    if (!mounted) return;
+    try {
+      await m.togglePlayPause();
+    } catch (error) {
+      if (mounted) {
+        showOperationFailure(
+          context,
+          action: 'Could not change playback',
+          error: error,
+        );
+      }
+    }
   }
+
+  int _heartToken = 0;
 
   Future<void> _onDoubleTap(MusicProvider m) async {
     HapticFeedback.mediumImpact();
-    await m.toggleFavorite(widget.song);
+    try {
+      await m.toggleFavorite(widget.song);
+    } catch (error) {
+      if (!mounted) return;
+      showOperationFailure(
+        context,
+        action: 'Could not update favorites',
+        error: error,
+      );
+      return;
+    }
     if (!mounted) return;
 
+    // Token guards against a stale delayed callback from a previous
+    // double-tap hiding the heart of a newer one.
+    final token = ++_heartToken;
     setState(() => _showHeart = true);
     _heartAnim.forward(from: 0);
     await Future<void>.delayed(const Duration(milliseconds: 750));
-    if (mounted) setState(() => _showHeart = false);
+    if (mounted && token == _heartToken) {
+      setState(() => _showHeart = false);
+    }
   }
 
   void _onLongPress(BuildContext ctx, MusicProvider m) {
@@ -184,13 +211,25 @@ class _PortraitLayoutState extends State<_PortraitLayout>
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
-    final palette = music.activePalette;
+    final music = context.read<MusicProvider>();
+    final (palette, dominantColor) = context.select(
+      (MusicProvider m) => (m.activePalette, m.dominantColor),
+    );
+    final isFav = context.select(
+      (MusicProvider m) => m.isFavorite(widget.song.id),
+    );
     final tc = Theme.of(context).textTheme.bodyLarge?.color ?? Colors.white;
     final ac = palette.pink;
     final size = MediaQuery.sizeOf(context);
-    final artSize = math.min(size.width - 48, 340.0);
-    final isFav = music.isFavorite(widget.song.id);
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+    // Width-only sizing overflows on compact landscape phones. Reserve room
+    // for the scaled title/progress block, then use whichever axis is tighter.
+    final heightBound = math.max(
+      64.0,
+      size.height - 250 - math.max(0, textScale - 1) * 90,
+    );
+    final widthBound = math.max(64.0, size.width - 48);
+    final artSize = math.min(math.min(widthBound, heightBound), 340.0);
 
     return GestureDetector(
       // Swipe down anywhere to go back
@@ -218,25 +257,35 @@ class _PortraitLayoutState extends State<_PortraitLayout>
                       children: [
                         _PillBtn(
                           icon: Icons.keyboard_arrow_down_rounded,
+                          semanticLabel: 'Close player',
                           onTap: () => Navigator.of(context).pop(),
                           tc: tc,
                         ),
-                        const Spacer(),
-                        Text(
-                          'NOW PLAYING',
-                          style: TextStyle(
-                            color: tc.withValues(alpha: 0.45),
-                            fontSize: 11,
-                            fontWeight: FontWeight.w900,
-                            letterSpacing: 2.5,
+                        Expanded(
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  'NOW PLAYING',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: tc.withValues(alpha: 0.45),
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: 2.5,
+                                  ),
+                                ),
+                              ),
+                              if (isPlaying) ...[
+                                const SizedBox(width: 6),
+                                _PulsingDot(color: ac),
+                              ],
+                            ],
                           ),
                         ),
-                        if (isPlaying) ...[
-                          const SizedBox(width: 6),
-                          _PulsingDot(color: ac),
-                        ],
-                        const Spacer(),
-                        const SizedBox(width: 12),
+                        const SizedBox(width: 44),
                       ],
                     ),
                   ),
@@ -252,13 +301,16 @@ class _PortraitLayoutState extends State<_PortraitLayout>
                       return FadeTransition(
                         opacity: anim,
                         child: SlideTransition(
-                          position: Tween<Offset>(
-                            begin: const Offset(0, 0.05),
-                            end: Offset.zero,
-                          ).animate(CurvedAnimation(
-                            parent: anim,
-                            curve: Curves.easeOutCubic,
-                          )),
+                          position:
+                              Tween<Offset>(
+                                begin: const Offset(0, 0.05),
+                                end: Offset.zero,
+                              ).animate(
+                                CurvedAnimation(
+                                  parent: anim,
+                                  curve: Curves.easeOutCubic,
+                                ),
+                              ),
                           child: child,
                         ),
                       );
@@ -285,14 +337,13 @@ class _PortraitLayoutState extends State<_PortraitLayout>
                             tapPulse: _tapPulse,
                             isPlaying: isPlaying,
                             accentColor: ac,
-                            dominantColor: music.dominantColor,
+                            dominantColor: dominantColor,
                             tc: tc,
                             onTap: () => _onTap(music),
                             onDoubleTap: () => _onDoubleTap(music),
                             onLongPress: () => _onLongPress(context, music),
                             onSwipeH: (d) => _onSwipeH(d, music),
-                            onSwipeUp: () =>
-                                setState(() => _showLyrics = true),
+                            onSwipeUp: () => setState(() => _showLyrics = true),
                           ),
                   ),
 
@@ -304,9 +355,7 @@ class _PortraitLayoutState extends State<_PortraitLayout>
                     duration: const Duration(milliseconds: 280),
                     curve: Curves.easeInOut,
                     child: AnimatedSlide(
-                      offset: _showLyrics
-                          ? const Offset(0, 0.15)
-                          : Offset.zero,
+                      offset: _showLyrics ? const Offset(0, 0.15) : Offset.zero,
                       duration: const Duration(milliseconds: 280),
                       curve: Curves.easeInOut,
                       child: IgnorePointer(
@@ -335,10 +384,7 @@ class _PortraitLayoutState extends State<_PortraitLayout>
               if (_showHeart)
                 IgnorePointer(
                   child: Center(
-                    child: _HeartBurst(
-                      animation: _heartAnim,
-                      isFav: isFav,
-                    ),
+                    child: _HeartBurst(animation: _heartAnim, isFav: isFav),
                   ),
                 ),
             ],
@@ -352,7 +398,7 @@ class _PortraitLayoutState extends State<_PortraitLayout>
 // ─────────────────────────────────────────────────────────────────────────────
 // Artwork panel — large, centered, animated
 // ─────────────────────────────────────────────────────────────────────────────
-class _ArtworkPanel extends StatelessWidget {
+class _ArtworkPanel extends StatefulWidget {
   const _ArtworkPanel({
     super.key,
     required this.song,
@@ -385,39 +431,63 @@ class _ArtworkPanel extends StatelessWidget {
   final VoidCallback onSwipeUp;
 
   @override
+  State<_ArtworkPanel> createState() => _ArtworkPanelState();
+}
+
+class _ArtworkPanelState extends State<_ArtworkPanel> {
+  static const _swipeStartZone = 0.62;
+
+  bool _verticalDragStartedLow = false;
+
+  @override
   Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      onDoubleTap: onDoubleTap,
-      onLongPress: onLongPress,
-      behavior: HitTestBehavior.opaque,
-      onHorizontalDragEnd: onSwipeH,
-      onVerticalDragEnd: (d) {
-        if ((d.primaryVelocity ?? 0) < -320) onSwipeUp();
-      },
-      child: Center(
+    return Center(
+      child: GestureDetector(
+        onTap: widget.onTap,
+        onDoubleTap: widget.onDoubleTap,
+        onLongPress: widget.onLongPress,
+        behavior: HitTestBehavior.opaque,
+        onHorizontalDragEnd: widget.onSwipeH,
+        onVerticalDragStart: (details) {
+          final coverHeight = widget.isPlaying
+              ? widget.size
+              : widget.size * 0.86;
+          _verticalDragStartedLow =
+              details.localPosition.dy >= coverHeight * _swipeStartZone;
+        },
+        onVerticalDragEnd: (d) {
+          if (_verticalDragStartedLow && (d.primaryVelocity ?? 0) < -320) {
+            widget.onSwipeUp();
+          }
+          _verticalDragStartedLow = false;
+        },
+        onVerticalDragCancel: () {
+          _verticalDragStartedLow = false;
+        },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 400),
           curve: Curves.easeOutCubic,
-          width: isPlaying ? size : size * 0.86,
-          height: isPlaying ? size : size * 0.86,
+          width: widget.isPlaying ? widget.size : widget.size * 0.86,
+          height: widget.isPlaying ? widget.size : widget.size * 0.86,
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(28),
             boxShadow: [
+              // Fixed blur/spread — only the alpha animates. Lerping the blur
+              // radius forces a fresh shadow rasterization every frame.
               BoxShadow(
-                color: (dominantColor ?? accentColor).withValues(
-                  alpha: isPlaying ? 0.65 : 0.30,
+                color: (widget.dominantColor ?? widget.accentColor).withValues(
+                  alpha: widget.isPlaying ? 0.55 : 0.25,
                 ),
-                blurRadius: isPlaying ? 48 : 20,
-                spreadRadius: isPlaying ? 4 : 0,
+                blurRadius: 36,
+                spreadRadius: 2,
                 offset: const Offset(0, 12),
               ),
             ],
           ),
           child: AnimatedBuilder(
-            animation: tapPulse,
+            animation: widget.tapPulse,
             builder: (_, child) => Transform.scale(
-              scale: 1.0 - tapPulse.value * 0.04,
+              scale: 1.0 - widget.tapPulse.value * 0.04,
               child: child,
             ),
             child: ClipRRect(
@@ -426,14 +496,11 @@ class _ArtworkPanel extends StatelessWidget {
                 duration: const Duration(milliseconds: 450),
                 layoutBuilder: (current, previous) => Stack(
                   alignment: Alignment.center,
-                  children: [
-                    ...previous,
-                    ?current,
-                  ],
+                  children: [...previous, ?current],
                 ),
                 transitionBuilder: (child, anim) {
                   final isIn =
-                      child.key == ValueKey<String>('art-${song.id}');
+                      child.key == ValueKey<String>('art-${widget.song.id}');
 
                   // Incoming: fast start, silky deceleration
                   final inCurve = CurvedAnimation(
@@ -450,7 +517,9 @@ class _ArtworkPanel extends StatelessWidget {
                   return SlideTransition(
                     position: Tween<Offset>(
                       begin: Offset(
-                        isIn ? slideDir.toDouble() : -slideDir.toDouble(),
+                        isIn
+                            ? widget.slideDir.toDouble()
+                            : -widget.slideDir.toDouble(),
                         0,
                       ),
                       end: Offset.zero,
@@ -461,26 +530,37 @@ class _ArtworkPanel extends StatelessWidget {
                         end: isIn ? 1.0 : 0.88,
                       ).animate(curve),
                       child: FadeTransition(
-                        opacity: Tween<double>(
-                          begin: isIn ? 0.0 : 1.0,
-                          end: isIn ? 1.0 : 0.0,
-                        ).animate(CurvedAnimation(
-                          parent: anim,
-                          curve: isIn
-                              ? const Interval(0.0, 0.6, curve: Curves.easeOut)
-                              : const Interval(0.0, 0.4, curve: Curves.easeIn),
-                        )),
+                        opacity:
+                            Tween<double>(
+                              begin: isIn ? 0.0 : 1.0,
+                              end: isIn ? 1.0 : 0.0,
+                            ).animate(
+                              CurvedAnimation(
+                                parent: anim,
+                                curve: isIn
+                                    ? const Interval(
+                                        0.0,
+                                        0.6,
+                                        curve: Curves.easeOut,
+                                      )
+                                    : const Interval(
+                                        0.0,
+                                        0.4,
+                                        curve: Curves.easeIn,
+                                      ),
+                              ),
+                            ),
                         child: child,
                       ),
                     ),
                   );
                 },
                 child: ArtworkTile(
-                  key: ValueKey<String>('art-${song.id}'),
-                  song: song,
-                  size: size,
+                  key: ValueKey<String>('art-${widget.song.id}'),
+                  song: widget.song,
+                  size: widget.size,
                   borderWidth: 0,
-                  fallbackColor: Theme.of(context).colorScheme.onSurface,
+                  fallbackColor: Theme.of(context).colorScheme.surface,
                 ),
               ),
             ),
@@ -541,8 +621,7 @@ class _LyricsOverlayPanel extends StatelessWidget {
                     song: song,
                     size: artSize,
                     borderWidth: 0,
-                    fallbackColor:
-                        Theme.of(context).colorScheme.onSurface,
+                    fallbackColor: Theme.of(context).colorScheme.surface,
                   ),
                 ),
                 const SizedBox(height: 8),
@@ -571,9 +650,7 @@ class _LyricsOverlayPanel extends StatelessWidget {
           Expanded(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 28),
-              child: RepaintBoundary(
-                child: LyricsPanel(song: song),
-              ),
+              child: RepaintBoundary(child: LyricsPanel(song: song)),
             ),
           ),
         ],
@@ -592,12 +669,34 @@ class _SongInfo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Top-aligned stack keeps outgoing/incoming text overlapping so differing
+    // title heights don't make the layout jump mid-transition.
+    Widget switcher(Widget child) => AnimatedSwitcher(
+      duration: const Duration(milliseconds: 300),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      layoutBuilder: (current, previous) => Stack(
+        alignment: Alignment.topCenter,
+        children: [...previous, ?current],
+      ),
+      transitionBuilder: (child, anim) => FadeTransition(
+        opacity: anim,
+        child: SlideTransition(
+          position: Tween<Offset>(
+            begin: const Offset(0, 0.12),
+            end: Offset.zero,
+          ).animate(anim),
+          child: child,
+        ),
+      ),
+      child: child,
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.center,
       children: [
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 300),
-          child: Text(
+        switcher(
+          Text(
             song.title,
             key: ValueKey<String>('title-${song.id}'),
             textAlign: TextAlign.center,
@@ -613,9 +712,8 @@ class _SongInfo extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        AnimatedSwitcher(
-          duration: const Duration(milliseconds: 300),
-          child: Text(
+        switcher(
+          Text(
             song.artist,
             key: ValueKey<String>('artist-${song.id}'),
             textAlign: TextAlign.center,
@@ -637,19 +735,69 @@ class _SongInfo extends StatelessWidget {
 // ─────────────────────────────────────────────────────────────────────────────
 // Ultra-thin progress bar with timestamps + drag-to-seek
 // ─────────────────────────────────────────────────────────────────────────────
-class _ThinProgress extends StatelessWidget {
-  const _ThinProgress({
-    required this.song,
-    required this.tc,
-    required this.ac,
-  });
+class _ThinProgress extends StatefulWidget {
+  const _ThinProgress({required this.song, required this.tc, required this.ac});
   final BrutalSong song;
   final Color tc;
   final Color ac;
 
   @override
+  State<_ThinProgress> createState() => _ThinProgressState();
+}
+
+class _ThinProgressState extends State<_ThinProgress> {
+  double? _dragFraction;
+  int _seekGeneration = 0;
+
+  @override
+  void didUpdateWidget(covariant _ThinProgress oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.song.id != widget.song.id) {
+      _dragFraction = null;
+      _seekGeneration++;
+    }
+  }
+
+  void _previewAt(double localDx, double trackWidth) {
+    if (trackWidth <= 0) return;
+    _seekGeneration++;
+    setState(() {
+      _dragFraction = (localDx / trackWidth).clamp(0.0, 1.0);
+    });
+  }
+
+  void _cancelPreview() {
+    _seekGeneration++;
+    setState(() => _dragFraction = null);
+  }
+
+  Future<void> _commitSeek(Duration duration) async {
+    final fraction = _dragFraction;
+    if (fraction == null || duration.inMilliseconds <= 0) return;
+
+    final generation = ++_seekGeneration;
+    final target = Duration(
+      milliseconds: (duration.inMilliseconds * fraction).round(),
+    );
+    final music = context.read<MusicProvider>();
+    try {
+      await music.seek(target);
+    } catch (error) {
+      if (mounted) {
+        showOperationFailure(context, action: 'Could not seek', error: error);
+      }
+    } finally {
+      if (mounted && generation == _seekGeneration) {
+        setState(() => _dragFraction = null);
+      }
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
+    // The service reference is stable — no need to rebuild on provider
+    // notifications; the StreamBuilders below drive all updates.
+    final music = context.read<MusicProvider>();
 
     return StreamBuilder<Duration>(
       stream: music.musicService.positionStream,
@@ -660,10 +808,15 @@ class _ThinProgress extends StatelessWidget {
           stream: music.musicService.durationStream,
           initialData: music.musicService.currentDuration,
           builder: (context, durSnap) {
-            final dur = durSnap.data ?? song.duration;
-            final ratio = dur.inMilliseconds > 0
+            final dur = durSnap.data ?? widget.song.duration;
+            final streamRatio = dur.inMilliseconds > 0
                 ? (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0)
                 : 0.0;
+            final ratio = _dragFraction ?? streamRatio;
+            final displayedPosition = _dragFraction == null
+                ? pos
+                : Duration(milliseconds: (dur.inMilliseconds * ratio).round());
+            final canSeek = dur.inMilliseconds > 0;
 
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: 32),
@@ -671,80 +824,97 @@ class _ThinProgress extends StatelessWidget {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   // Drag-to-seek track
-                  GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onHorizontalDragUpdate: (d) {
-                      final box =
-                          context.findRenderObject() as RenderBox?;
-                      if (box == null) return;
-                      final x = d.localPosition.dx
-                          .clamp(0.0, box.size.width);
-                      context.read<MusicProvider>().seek(Duration(
-                        milliseconds:
-                            (x / box.size.width * dur.inMilliseconds)
-                                .round(),
-                      ));
+                  LayoutBuilder(
+                    builder: (context, constraints) {
+                      final trackWidth = constraints.maxWidth;
+                      return GestureDetector(
+                        key: const ValueKey('portrait-seek-track'),
+                        behavior: HitTestBehavior.opaque,
+                        onTapUp: canSeek
+                            ? (details) {
+                                _previewAt(
+                                  details.localPosition.dx,
+                                  trackWidth,
+                                );
+                                _commitSeek(dur);
+                              }
+                            : null,
+                        onHorizontalDragStart: canSeek
+                            ? (details) => _previewAt(
+                                details.localPosition.dx,
+                                trackWidth,
+                              )
+                            : null,
+                        onHorizontalDragUpdate: canSeek
+                            ? (details) => _previewAt(
+                                details.localPosition.dx,
+                                trackWidth,
+                              )
+                            : null,
+                        onHorizontalDragEnd: canSeek
+                            ? (_) => _commitSeek(dur)
+                            : null,
+                        onHorizontalDragCancel: canSeek ? _cancelPreview : null,
+                        child: SizedBox(
+                          height: 24,
+                          child: Stack(
+                            alignment: Alignment.centerLeft,
+                            children: [
+                              Container(
+                                height: 3,
+                                decoration: BoxDecoration(
+                                  color: widget.tc.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(99),
+                                ),
+                              ),
+                              FractionallySizedBox(
+                                widthFactor: ratio,
+                                child: Container(
+                                  height: 3,
+                                  decoration: BoxDecoration(
+                                    color: widget.ac.withValues(alpha: 0.85),
+                                    borderRadius: BorderRadius.circular(99),
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: widget.ac.withValues(alpha: 0.5),
+                                        blurRadius: 8,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              Align(
+                                key: const ValueKey('portrait-seek-thumb'),
+                                alignment: Alignment(ratio * 2 - 1, 0),
+                                child: Container(
+                                  width: 14,
+                                  height: 14,
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    shape: BoxShape.circle,
+                                    boxShadow: [
+                                      BoxShadow(
+                                        color: widget.ac.withValues(alpha: 0.4),
+                                        blurRadius: 8,
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
                     },
-                    child: SizedBox(
-                      height: 24,
-                      child: Stack(
-                        alignment: Alignment.centerLeft,
-                        children: [
-                          // Track
-                          Container(
-                            height: 3,
-                            decoration: BoxDecoration(
-                              color: tc.withValues(alpha: 0.14),
-                              borderRadius: BorderRadius.circular(99),
-                            ),
-                          ),
-                          // Fill
-                          FractionallySizedBox(
-                            widthFactor: ratio,
-                            child: Container(
-                              height: 3,
-                              decoration: BoxDecoration(
-                                color: ac.withValues(alpha: 0.85),
-                                borderRadius: BorderRadius.circular(99),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: ac.withValues(alpha: 0.5),
-                                    blurRadius: 8,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                          // Thumb
-                          Align(
-                            alignment: Alignment(ratio * 2 - 1, 0),
-                            child: Container(
-                              width: 14,
-                              height: 14,
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                shape: BoxShape.circle,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: ac.withValues(alpha: 0.4),
-                                    blurRadius: 8,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
                   ),
                   const SizedBox(height: 6),
                   // Timestamps
                   Row(
                     children: [
                       Text(
-                        formatDuration(pos),
+                        formatDuration(displayedPosition),
                         style: TextStyle(
-                          color: tc.withValues(alpha: 0.45),
+                          color: widget.tc.withValues(alpha: 0.45),
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
                           fontFeatures: [const FontFeature.tabularFigures()],
@@ -754,7 +924,7 @@ class _ThinProgress extends StatelessWidget {
                       Text(
                         formatDuration(dur),
                         style: TextStyle(
-                          color: tc.withValues(alpha: 0.45),
+                          color: widget.tc.withValues(alpha: 0.45),
                           fontSize: 11,
                           fontWeight: FontWeight.w700,
                           fontFeatures: [const FontFeature.tabularFigures()],
@@ -776,23 +946,37 @@ class _ThinProgress extends StatelessWidget {
 // Minimal pill icon button (only for back nav)
 // ─────────────────────────────────────────────────────────────────────────────
 class _PillBtn extends StatelessWidget {
-  const _PillBtn({required this.icon, required this.onTap, required this.tc});
+  const _PillBtn({
+    required this.icon,
+    required this.semanticLabel,
+    required this.onTap,
+    required this.tc,
+  });
   final IconData icon;
+  final String semanticLabel;
   final VoidCallback onTap;
   final Color tc;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: semanticLabel,
       onTap: onTap,
-      child: Container(
-        width: 44,
-        height: 36,
-        decoration: BoxDecoration(
-          color: tc.withValues(alpha: 0.10),
-          borderRadius: BorderRadius.circular(18),
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Container(
+            width: 44,
+            height: 36,
+            decoration: BoxDecoration(
+              color: tc.withValues(alpha: 0.10),
+              borderRadius: BorderRadius.circular(18),
+            ),
+            child: Icon(icon, color: tc.withValues(alpha: 0.75), size: 24),
+          ),
         ),
-        child: Icon(icon, color: tc.withValues(alpha: 0.75), size: 24),
       ),
     );
   }
@@ -819,7 +1003,19 @@ class _PulsingDotState extends State<_PulsingDot>
     _ctrl = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
-    )..repeat(reverse: true);
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _ctrl
+        ..stop()
+        ..value = 1;
+    } else if (!_ctrl.isAnimating) {
+      _ctrl.repeat(reverse: true);
+    }
   }
 
   @override
@@ -861,58 +1057,65 @@ class _PlayerBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
-    final dominant = music.dominantColor ?? palette.background;
-    final ambient = music.ambientColor ?? palette.pink;
+    // Only the two extracted colors matter here — don't rebuild the expensive
+    // blurred backdrop on unrelated provider notifications.
+    final (dominantColor, ambientColor) = context
+        .select<MusicProvider, (Color?, Color?)>(
+          (m) => (m.dominantColor, m.ambientColor),
+        );
+    final dominant = dominantColor ?? palette.background;
+    final ambient = ambientColor ?? palette.pink;
     final scaffold = Theme.of(context).scaffoldBackgroundColor;
 
     return Positioned.fill(
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 400),
-        curve: Curves.easeInOut,
-        color: dominant.withValues(alpha: 0.82),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            // Blurred album art layer
-            IgnorePointer(
-              child: _BlurredArtLayer(song: song, fallbackColor: dominant),
-            ),
-            // Dark-to-scaffold gradient overlay
-            IgnorePointer(
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 400),
-                curve: Curves.easeInOut,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      dominant.withValues(alpha: 0.45),
-                      scaffold.withValues(alpha: 0.72),
-                      scaffold.withValues(alpha: 0.96),
-                    ],
+      child: RepaintBoundary(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 400),
+          curve: Curves.easeInOut,
+          color: dominant.withValues(alpha: 0.82),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              // Blurred album art layer
+              IgnorePointer(
+                child: _BlurredArtLayer(song: song, fallbackColor: dominant),
+              ),
+              // Dark-to-scaffold gradient overlay
+              IgnorePointer(
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 400),
+                  curve: Curves.easeInOut,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        dominant.withValues(alpha: 0.45),
+                        scaffold.withValues(alpha: 0.72),
+                        scaffold.withValues(alpha: 0.96),
+                      ],
+                    ),
                   ),
                 ),
               ),
-            ),
-            // Ambient orb — top-left (dominant)
-            IgnorePointer(
-              child: _AmbientOrb(
-                color: dominant,
-                alignment: const Alignment(-0.7, -0.65),
-                size: 320,
+              // Ambient orb — top-left (dominant)
+              IgnorePointer(
+                child: _AmbientOrb(
+                  color: dominant,
+                  alignment: const Alignment(-0.7, -0.65),
+                  size: 320,
+                ),
               ),
-            ),
-            // Ambient orb — bottom-right (vibrant)
-            IgnorePointer(
-              child: _AmbientOrb(
-                color: ambient,
-                alignment: const Alignment(0.75, 0.7),
-                size: 260,
+              // Ambient orb — bottom-right (vibrant)
+              IgnorePointer(
+                child: _AmbientOrb(
+                  color: ambient,
+                  alignment: const Alignment(0.75, 0.7),
+                  size: 260,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -920,10 +1123,7 @@ class _PlayerBackdrop extends StatelessWidget {
 }
 
 class _BlurredArtLayer extends StatelessWidget {
-  const _BlurredArtLayer({
-    required this.song,
-    required this.fallbackColor,
-  });
+  const _BlurredArtLayer({required this.song, required this.fallbackColor});
 
   final BrutalSong song;
   final Color fallbackColor;
@@ -934,10 +1134,7 @@ class _BlurredArtLayer extends StatelessWidget {
       scale: 1.18,
       child: ImageFiltered(
         imageFilter: ImageFilter.blur(sigmaX: 32, sigmaY: 32),
-        child: _BackdropArtwork(
-          song: song,
-          fallbackColor: fallbackColor,
-        ),
+        child: _BackdropArtwork(song: song, fallbackColor: fallbackColor),
       ),
     );
   }
@@ -986,11 +1183,15 @@ class _BackdropArtwork extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // This artwork is blurred at sigma 32 — decoding beyond ~400px is pure
+    // waste of memory and GPU upload time.
     if (song.imageUrl.isNotEmpty) {
       return Image.network(
         song.imageUrl,
         fit: BoxFit.cover,
-        filterQuality: FilterQuality.high,
+        cacheWidth: 400,
+        filterQuality: FilterQuality.low,
+        gaplessPlayback: true,
         errorBuilder: (_, _, _) => ColoredBox(color: fallbackColor),
       );
     }
@@ -999,11 +1200,11 @@ class _BackdropArtwork extends StatelessWidget {
       return query.QueryArtworkWidget(
         id: song.artworkId,
         type: query.ArtworkType.AUDIO,
-        size: 1200,
-        quality: 100,
-        format: query.ArtworkFormat.PNG,
+        size: 400,
+        quality: 80,
+        format: query.ArtworkFormat.JPEG,
         artworkFit: BoxFit.cover,
-        artworkQuality: FilterQuality.high,
+        artworkQuality: FilterQuality.low,
         nullArtworkWidget: ColoredBox(color: fallbackColor),
       );
     }
@@ -1011,8 +1212,6 @@ class _BackdropArtwork extends StatelessWidget {
     return ColoredBox(color: fallbackColor);
   }
 }
-
-
 
 class _NoSong extends StatelessWidget {
   const _NoSong();
@@ -1055,9 +1254,6 @@ class _NoSong extends StatelessWidget {
   }
 }
 
-
-
-
 class _SwipeQueueHint extends StatefulWidget {
   const _SwipeQueueHint({required this.palette, required this.onTap});
 
@@ -1079,10 +1275,23 @@ class _SwipeQueueHintState extends State<_SwipeQueueHint>
     _bounce = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 900),
-    )..repeat(reverse: true);
-    _shift = Tween<double>(begin: 0, end: -5).animate(
-      CurvedAnimation(parent: _bounce, curve: Curves.easeInOut),
     );
+    _shift = Tween<double>(
+      begin: 0,
+      end: -5,
+    ).animate(CurvedAnimation(parent: _bounce, curve: Curves.easeInOut));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _bounce
+        ..stop()
+        ..value = 0;
+    } else if (!_bounce.isAnimating) {
+      _bounce.repeat(reverse: true);
+    }
   }
 
   @override
@@ -1093,56 +1302,71 @@ class _SwipeQueueHintState extends State<_SwipeQueueHint>
 
   @override
   Widget build(BuildContext context) {
-    final textColor = Theme.of(context).textTheme.bodyLarge?.color ?? Colors.white;
+    final textColor =
+        Theme.of(context).textTheme.bodyLarge?.color ?? Colors.white;
 
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: 'Open playback queue',
+      hint: 'Tap to open',
       onTap: widget.onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Padding(
-        padding: const EdgeInsets.only(bottom: 10),
-        child: AnimatedBuilder(
-          animation: _shift,
-          builder: (_, child) =>
-              Transform.translate(offset: Offset(0, _shift.value), child: child),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.keyboard_arrow_up_rounded,
-                color: textColor.withValues(alpha: 0.55),
-                size: 22,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: widget.onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: AnimatedBuilder(
+              animation: _shift,
+              builder: (_, child) => Transform.translate(
+                offset: Offset(0, _shift.value),
+                child: child,
               ),
-              const SizedBox(height: 2),
-              Row(
+              child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Icon(
-                    Icons.queue_music_rounded,
-                    size: 13,
-                    color: textColor.withValues(alpha: 0.50),
+                    Icons.keyboard_arrow_up_rounded,
+                    color: textColor.withValues(alpha: 0.55),
+                    size: 22,
                   ),
-                  const SizedBox(width: 4),
-                  Text(
-                    'Swipe up for queue',
-                    style: TextStyle(
-                      color: textColor.withValues(alpha: 0.50),
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.3,
+                  const SizedBox(height: 2),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.queue_music_rounded,
+                        size: 13,
+                        color: textColor.withValues(alpha: 0.50),
+                      ),
+                      const SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          'Tap for queue',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: textColor.withValues(alpha: 0.50),
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.3,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: textColor.withValues(alpha: 0.28),
+                      borderRadius: BorderRadius.circular(99),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
-              Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: textColor.withValues(alpha: 0.28),
-                  borderRadius: BorderRadius.circular(99),
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1155,14 +1379,16 @@ class _QueueSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
-    final palette = music.activePalette;
-    final accentColor = music.activePalette.pink;
-    final queue = music.musicService.queue;
-    final currentSong = music.currentSong;
-    final currentIndex = music.musicService.currentQueueIndex ?? -1;
-    final textColor =
-        Theme.of(context).textTheme.bodyLarge?.color ?? Colors.black;
+    final (palette, queue, currentIndex, queueRevision) = context.select(
+      (MusicProvider m) => (
+        m.activePalette,
+        m.musicService.queue,
+        m.musicService.currentQueueIndex ?? -1,
+        m.musicService.queueRevision,
+      ),
+    );
+    final accentColor = palette.pink;
+    final textColor = Theme.of(context).colorScheme.onSurface;
 
     return FractionallySizedBox(
       heightFactor: 0.72,
@@ -1238,6 +1464,8 @@ class _QueueSheet extends StatelessWidget {
               ),
             ),
             const Divider(height: 1, thickness: 3, color: Colors.black),
+            const _SeamlessQueueControls(),
+            const Divider(height: 1, thickness: 3, color: Colors.black),
             Expanded(
               child: queue.isEmpty
                   ? Center(
@@ -1265,23 +1493,38 @@ class _QueueSheet extends StatelessWidget {
                           },
                         );
                       },
-                      onReorder: (oldIndex, newIndex) {
-                        if (oldIndex < newIndex) newIndex--;
-                        context.read<MusicProvider>().moveQueueItem(
-                          oldIndex,
-                          newIndex,
+                      onReorderItem: (oldIndex, newIndex) {
+                        final expectedSongId = queue[oldIndex].id;
+                        runOperationWithFeedback(
+                          context,
+                          action: 'Could not reorder the queue',
+                          operation: () async {
+                            final moved = await context
+                                .read<MusicProvider>()
+                                .moveQueueOccurrence(
+                                  expectedQueueRevision: queueRevision,
+                                  oldIndex: oldIndex,
+                                  newIndex: newIndex,
+                                  expectedSongId: expectedSongId,
+                                );
+                            if (!moved) {
+                              throw StateError(
+                                'The queue changed. Please try again.',
+                              );
+                            }
+                          },
                         );
                       },
                       itemBuilder: (context, index) {
                         final song = queue[index];
-                        final isActive =
-                            song.id == currentSong?.id || index == currentIndex;
+                        final entryKey = _queueEntryKey(queue, index);
+                        final isActive = index == currentIndex;
 
                         return Padding(
-                          key: ValueKey<String>('queue-${song.id}'),
+                          key: ValueKey<String>('queue-$entryKey'),
                           padding: const EdgeInsets.only(bottom: 12),
                           child: Dismissible(
-                            key: ValueKey<String>('queue-dismiss-${song.id}'),
+                            key: ValueKey<String>('queue-dismiss-$entryKey'),
                             direction: DismissDirection.startToEnd,
                             background: Container(
                               padding: const EdgeInsets.symmetric(
@@ -1316,9 +1559,33 @@ class _QueueSheet extends StatelessWidget {
                                 ],
                               ),
                             ),
-                            onDismissed: (_) => context
-                                .read<MusicProvider>()
-                                .removeQueueItem(index),
+                            confirmDismiss: (_) async {
+                              try {
+                                final removed = await context
+                                    .read<MusicProvider>()
+                                    .removeQueueOccurrence(
+                                      expectedQueueRevision: queueRevision,
+                                      index: index,
+                                      expectedSongId: song.id,
+                                    );
+                                if (!removed && context.mounted) {
+                                  showOperationMessage(
+                                    context,
+                                    'The queue changed. Please try again.',
+                                  );
+                                }
+                                return removed;
+                              } catch (error) {
+                                if (context.mounted) {
+                                  showOperationFailure(
+                                    context,
+                                    action: 'Could not remove the track',
+                                    error: error,
+                                  );
+                                }
+                                return false;
+                              }
+                            },
                             child: ReorderableDelayedDragStartListener(
                               index: index,
                               child: _QueueTile(
@@ -1329,11 +1596,31 @@ class _QueueSheet extends StatelessWidget {
                                     ? accentColor
                                     : palette.yellow,
                                 onTap: () async {
-                                  await context
-                                      .read<MusicProvider>()
-                                      .jumpToQueueIndex(index);
-                                  if (context.mounted) {
-                                    Navigator.of(context).pop();
+                                  try {
+                                    final selected = await context
+                                        .read<MusicProvider>()
+                                        .jumpToQueueOccurrence(
+                                          expectedQueueRevision: queueRevision,
+                                          index: index,
+                                          expectedSongId: song.id,
+                                        );
+                                    if (!context.mounted) return;
+                                    if (selected) {
+                                      Navigator.of(context).pop();
+                                    } else {
+                                      showOperationMessage(
+                                        context,
+                                        'The queue changed. Please try again.',
+                                      );
+                                    }
+                                  } catch (error) {
+                                    if (context.mounted) {
+                                      showOperationFailure(
+                                        context,
+                                        action: 'Could not select the track',
+                                        error: error,
+                                      );
+                                    }
                                   }
                                 },
                               ),
@@ -1348,6 +1635,155 @@ class _QueueSheet extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SeamlessQueueControls extends StatelessWidget {
+  const _SeamlessQueueControls();
+
+  @override
+  Widget build(BuildContext context) {
+    final service = context.read<MusicProvider>().musicService;
+    final palette = context.select(
+      (MusicProvider music) => music.activePalette,
+    );
+    return StreamBuilder<SeamlessPlaybackState>(
+      stream: service.seamlessPlaybackStateStream,
+      initialData: service.seamlessPlaybackState,
+      builder: (context, snapshot) {
+        final state = snapshot.data ?? service.seamlessPlaybackState;
+        final modeLabel = state.crossfadeDuration == Duration.zero
+            ? state.nativeGaplessActive
+                  ? 'Gapless · next track loaded'
+                  : 'Gapless playback'
+            : '${state.crossfadeDuration.inSeconds}s crossfade'
+                  '${state.preloadedQueueIndex == null ? '' : ' · next track loaded'}';
+        final stopAfterCurrent = state.stopAfterCurrent;
+
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final mode = Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    state.crossfadeDuration == Duration.zero
+                        ? Icons.join_inner_rounded
+                        : Icons.multitrack_audio_rounded,
+                    size: 20,
+                    color: Colors.black,
+                  ),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      modeLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        color: Colors.black,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w900,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+              final stopButton = _StopAfterButton(
+                enabled: stopAfterCurrent,
+                color: palette.orange,
+                onTap: () => runOperationWithFeedback(
+                  context,
+                  action: 'Could not change stop-after-current',
+                  operation: () =>
+                      service.setStopAfterCurrent(!stopAfterCurrent),
+                ),
+              );
+
+              if (constraints.maxWidth < 390) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [mode, const SizedBox(height: 8), stopButton],
+                );
+              }
+              return Row(
+                children: [
+                  Expanded(child: mode),
+                  const SizedBox(width: 10),
+                  stopButton,
+                ],
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _StopAfterButton extends StatelessWidget {
+  const _StopAfterButton({
+    required this.enabled,
+    required this.color,
+    required this.onTap,
+  });
+
+  final bool enabled;
+  final Color color;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      toggled: enabled,
+      label: enabled ? 'Cancel stop after this song' : 'Stop after this song',
+      child: Material(
+        key: const ValueKey('queue-stop-after-current'),
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(12),
+          child: Ink(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: enabled ? color : Colors.white,
+              border: Border.all(color: Colors.black, width: 3),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  enabled ? Icons.stop_circle_rounded : Icons.timer_off_rounded,
+                  size: 18,
+                  color: Colors.black,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  enabled ? 'Stops here' : 'Stop after this',
+                  style: const TextStyle(
+                    color: Colors.black,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _queueEntryKey(List<BrutalSong> queue, int index) {
+  final songId = queue[index].id;
+  var occurrence = 0;
+  for (var previous = 0; previous < index; previous++) {
+    if (queue[previous].id == songId) occurrence++;
+  }
+  return '$songId-$occurrence';
 }
 
 class _QueueTile extends StatelessWidget {
@@ -1367,9 +1803,6 @@ class _QueueTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final textColor =
-        Theme.of(context).textTheme.bodyLarge?.color ?? Colors.black;
-
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -1459,9 +1892,9 @@ class _QueueTile extends StatelessWidget {
                       ),
                     )
                   else
-                    Icon(
+                    const Icon(
                       Icons.play_arrow_rounded,
-                      color: textColor.withValues(alpha: 0.7),
+                      color: Colors.black54,
                       size: 22,
                     ),
                   const SizedBox(height: 6),
@@ -1502,18 +1935,24 @@ class _HeartBurst extends StatelessWidget {
     // Scale: 0 → 1.3 → 1.0 (overshoot then settle)
     final scaleAnim = TweenSequence<double>([
       TweenSequenceItem(
-        tween: Tween(begin: 0.0, end: 1.4)
-            .chain(CurveTween(curve: Curves.easeOutBack)),
+        tween: Tween(
+          begin: 0.0,
+          end: 1.4,
+        ).chain(CurveTween(curve: Curves.easeOutBack)),
         weight: 55,
       ),
       TweenSequenceItem(
-        tween: Tween(begin: 1.4, end: 1.0)
-            .chain(CurveTween(curve: Curves.easeIn)),
+        tween: Tween(
+          begin: 1.4,
+          end: 1.0,
+        ).chain(CurveTween(curve: Curves.easeIn)),
         weight: 20,
       ),
       TweenSequenceItem(
-        tween: Tween(begin: 1.0, end: 0.0)
-            .chain(CurveTween(curve: Curves.easeIn)),
+        tween: Tween(
+          begin: 1.0,
+          end: 0.0,
+        ).chain(CurveTween(curve: Curves.easeIn)),
         weight: 25,
       ),
     ]).animate(animation);
@@ -1534,9 +1973,7 @@ class _HeartBurst extends StatelessWidget {
             isFav ? Icons.favorite_rounded : Icons.heart_broken_rounded,
             color: isFav ? Colors.redAccent : Colors.white60,
             size: 96,
-            shadows: const [
-              Shadow(color: Colors.black26, blurRadius: 24),
-            ],
+            shadows: const [Shadow(color: Colors.black26, blurRadius: 24)],
           ),
         ),
       ),
@@ -1553,10 +1990,10 @@ class _AddToPlaylistSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
-    final playlists = music.playlists;
-    final palette = music.activePalette;
-    final tc = Theme.of(context).textTheme.bodyLarge?.color ?? Colors.white;
+    final (playlists, palette) = context.select(
+      (MusicProvider m) => (m.playlists, m.activePalette),
+    );
+    final tc = Theme.of(context).colorScheme.onSurface;
     final ac = palette.pink;
 
     return FractionallySizedBox(
@@ -1618,69 +2055,67 @@ class _AddToPlaylistSheet extends StatelessWidget {
             // Create new playlist row
             InkWell(
               onTap: () async {
-                final ctrl = TextEditingController();
                 final name = await showDialog<String>(
                   context: context,
-                  builder: (ctx) => AlertDialog(
-                    backgroundColor: palette.surface,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(20),
-                      side: const BorderSide(color: Colors.black, width: 3),
-                    ),
-                    title: Text(
-                      'New Playlist',
-                      style: TextStyle(
-                        color: tc,
-                        fontWeight: FontWeight.w900,
-                      ),
-                    ),
-                    content: TextField(
-                      controller: ctrl,
-                      autofocus: true,
-                      style: TextStyle(color: tc),
-                      decoration: InputDecoration(
-                        hintText: 'Playlist name',
-                        hintStyle: TextStyle(
-                          color: tc.withValues(alpha: 0.45),
-                        ),
-                        enabledBorder: UnderlineInputBorder(
-                          borderSide: BorderSide(color: ac, width: 2),
-                        ),
-                        focusedBorder: UnderlineInputBorder(
-                          borderSide: BorderSide(color: ac, width: 2),
-                        ),
-                      ),
-                    ),
-                    actions: [
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx),
-                        child: Text(
-                          'Cancel',
-                          style: TextStyle(color: tc.withValues(alpha: 0.6)),
-                        ),
-                      ),
-                      TextButton(
-                        onPressed: () => Navigator.pop(ctx, ctrl.text),
-                        child: Text(
-                          'Create',
-                          style: TextStyle(
-                            color: ac,
-                            fontWeight: FontWeight.w900,
-                          ),
-                        ),
-                      ),
-                    ],
+                  builder: (_) => _NewPlaylistDialog(
+                    palette: palette,
+                    textColor: tc,
+                    accentColor: ac,
                   ),
                 );
-                if (name != null && name.trim().isNotEmpty && context.mounted) {
-                  final provider = context.read<MusicProvider>();
-                  await provider.createPlaylist(name.trim());
-                  // Add song to the newly-created playlist
-                  final updated = provider.playlists;
-                  if (updated.isNotEmpty && context.mounted) {
-                    await provider.addSongToPlaylist(updated.last.id, song);
-                    if (context.mounted) Navigator.of(context).pop();
-                  }
+
+                final cleanName = name?.trim() ?? '';
+                if (cleanName.isEmpty || !context.mounted) return;
+
+                final provider = context.read<MusicProvider>();
+                final previousIds = {
+                  for (final playlist in provider.playlists) playlist.id,
+                };
+                try {
+                  await provider.createPlaylist(cleanName);
+                } catch (error) {
+                  if (!context.mounted) return;
+                  showOperationFailure(
+                    context,
+                    action: 'Could not create playlist',
+                    error: error,
+                  );
+                  return;
+                }
+                if (!context.mounted) return;
+
+                final createdPlaylists = provider.playlists
+                    .where(
+                      (playlist) =>
+                          !previousIds.contains(playlist.id) &&
+                          playlist.name == cleanName,
+                    )
+                    .toList(growable: false);
+                if (createdPlaylists.isEmpty) {
+                  showOperationFailure(
+                    context,
+                    action: 'Could not add song to the new playlist',
+                    error: StateError('the new playlist was not found'),
+                  );
+                  return;
+                }
+
+                try {
+                  await provider.addSongToPlaylist(
+                    createdPlaylists.last.id,
+                    song,
+                  );
+                } catch (error) {
+                  if (!context.mounted) return;
+                  showOperationFailure(
+                    context,
+                    action: 'Playlist created, but the song was not added',
+                    error: error,
+                  );
+                  return;
+                }
+                if (context.mounted) {
+                  Navigator.of(context).pop();
                 }
               },
               child: Padding(
@@ -1729,80 +2164,91 @@ class _AddToPlaylistSheet extends StatelessWidget {
                       ),
                       itemBuilder: (ctx, i) {
                         final playlist = playlists[i];
-                        final alreadyIn =
-                            playlist.songIds.contains(song.id);
-                        return ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 2,
-                          ),
-                          leading: Container(
-                            width: 40,
-                            height: 40,
-                            decoration: BoxDecoration(
-                              color: palette.yellow,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
+                        final alreadyIn = playlist.songIds.contains(song.id);
+                        return Material(
+                          color: Colors.transparent,
+                          child: ListTile(
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 2,
+                            ),
+                            leading: Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                color: palette.yellow,
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: Colors.black,
+                                  width: 2,
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.queue_music_rounded,
                                 color: Colors.black,
-                                width: 2,
+                                size: 20,
                               ),
                             ),
-                            child: const Icon(
-                              Icons.queue_music_rounded,
-                              color: Colors.black,
-                              size: 20,
+                            title: Text(
+                              playlist.name,
+                              style: TextStyle(
+                                color: tc,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
-                          ),
-                          title: Text(
-                            playlist.name,
-                            style: TextStyle(
-                              color: tc,
-                              fontWeight: FontWeight.w800,
+                            subtitle: Text(
+                              '${playlist.songIds.length} songs',
+                              style: TextStyle(
+                                color: tc.withValues(alpha: 0.55),
+                                fontSize: 12,
+                              ),
                             ),
-                          ),
-                          subtitle: Text(
-                            '${playlist.songIds.length} songs',
-                            style: TextStyle(
-                              color: tc.withValues(alpha: 0.55),
-                              fontSize: 12,
-                            ),
-                          ),
-                          trailing: alreadyIn
-                              ? Icon(
-                                  Icons.check_circle_rounded,
-                                  color: ac,
-                                )
-                              : Icon(
-                                  Icons.add_circle_outline_rounded,
-                                  color: tc.withValues(alpha: 0.6),
-                                ),
-                          onTap: alreadyIn
-                              ? null
-                              : () async {
-                                  await ctx
-                                      .read<MusicProvider>()
-                                      .addSongToPlaylist(playlist.id, song);
-                                  if (ctx.mounted) {
-                                    Navigator.of(ctx).pop();
-                                    ScaffoldMessenger.of(ctx).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                          'Added to "${playlist.name}"',
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w800,
+                            trailing: alreadyIn
+                                ? Icon(Icons.check_circle_rounded, color: ac)
+                                : Icon(
+                                    Icons.add_circle_outline_rounded,
+                                    color: tc.withValues(alpha: 0.6),
+                                  ),
+                            onTap: alreadyIn
+                                ? null
+                                : () async {
+                                    final messenger = ScaffoldMessenger.of(ctx);
+                                    try {
+                                      await ctx
+                                          .read<MusicProvider>()
+                                          .addSongToPlaylist(playlist.id, song);
+                                    } catch (error) {
+                                      if (!ctx.mounted) return;
+                                      showOperationFailure(
+                                        ctx,
+                                        action:
+                                            'Could not add song to playlist',
+                                        error: error,
+                                      );
+                                      return;
+                                    }
+                                    if (ctx.mounted) {
+                                      Navigator.of(ctx).pop();
+                                      messenger.showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Added to "${playlist.name}"',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                            ),
                                           ),
+                                          behavior: SnackBarBehavior.floating,
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                          ),
+                                          duration: const Duration(seconds: 2),
                                         ),
-                                        behavior: SnackBarBehavior.floating,
-                                        shape: RoundedRectangleBorder(
-                                          borderRadius:
-                                              BorderRadius.circular(12),
-                                        ),
-                                        duration:
-                                            const Duration(seconds: 2),
-                                      ),
-                                    );
-                                  }
-                                },
+                                      );
+                                    }
+                                  },
+                          ),
                         );
                       },
                     ),
@@ -1810,6 +2256,80 @@ class _AddToPlaylistSheet extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _NewPlaylistDialog extends StatefulWidget {
+  const _NewPlaylistDialog({
+    required this.palette,
+    required this.textColor,
+    required this.accentColor,
+  });
+
+  final BrutalPalette palette;
+  final Color textColor;
+  final Color accentColor;
+
+  @override
+  State<_NewPlaylistDialog> createState() => _NewPlaylistDialogState();
+}
+
+class _NewPlaylistDialogState extends State<_NewPlaylistDialog> {
+  late final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      backgroundColor: widget.palette.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: const BorderSide(color: Colors.black, width: 3),
+      ),
+      title: Text(
+        'New Playlist',
+        style: TextStyle(color: widget.textColor, fontWeight: FontWeight.w900),
+      ),
+      content: TextField(
+        controller: _controller,
+        autofocus: true,
+        style: TextStyle(color: widget.textColor),
+        decoration: InputDecoration(
+          hintText: 'Playlist name',
+          hintStyle: TextStyle(color: widget.textColor.withValues(alpha: 0.45)),
+          enabledBorder: UnderlineInputBorder(
+            borderSide: BorderSide(color: widget.accentColor, width: 2),
+          ),
+          focusedBorder: UnderlineInputBorder(
+            borderSide: BorderSide(color: widget.accentColor, width: 2),
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(
+            'Cancel',
+            style: TextStyle(color: widget.textColor.withValues(alpha: 0.6)),
+          ),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _controller.text),
+          child: Text(
+            'Create',
+            style: TextStyle(
+              color: widget.accentColor,
+              fontWeight: FontWeight.w900,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

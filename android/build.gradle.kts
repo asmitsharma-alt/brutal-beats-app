@@ -18,6 +18,9 @@ subprojects {
 subprojects {
     plugins.withId("com.android.library") {
         extensions.configure<com.android.build.gradle.LibraryExtension>("android") {
+            if (project.name == "on_audio_query_android") {
+                namespace = "com.lucasjosino.on_audio_query"
+            }
             compileOptions {
                 sourceCompatibility = JavaVersion.VERSION_17
                 targetCompatibility = JavaVersion.VERSION_17

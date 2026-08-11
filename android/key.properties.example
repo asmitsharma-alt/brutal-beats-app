@@ -1,0 +1,12 @@
+# Copy this file to key.properties (which is ignored by Git), then replace
+# every placeholder. Relative storeFile paths are resolved from android/.
+storeFile=app/release-upload.jks
+storePassword=replace-me
+keyAlias=upload
+keyPassword=replace-me
+
+# CI may omit key.properties and set these environment variables instead:
+# BRUTAL_BEATS_STORE_FILE
+# BRUTAL_BEATS_STORE_PASSWORD
+# BRUTAL_BEATS_KEY_ALIAS
+# BRUTAL_BEATS_KEY_PASSWORD

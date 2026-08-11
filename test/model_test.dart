@@ -4,7 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('BrutalSong serializes cleanly', () {
-    const song = BrutalSong(
+    final song = BrutalSong(
       id: '42',
       title: 'Big Border',
       artist: 'Poster Club',
@@ -14,6 +14,7 @@ void main() {
       data: '/music/big-border.mp3',
       artworkId: 42,
       fileExtension: 'mp3',
+      dateAdded: DateTime.utc(2025, 12, 31),
     );
 
     final restored = BrutalSong.fromJson(song.toJson());
@@ -21,6 +22,7 @@ void main() {
     expect(restored.id, song.id);
     expect(restored.title, song.title);
     expect(restored.duration, song.duration);
+    expect(restored.dateAdded, song.dateAdded);
     expect(restored.matches('poster'), isTrue);
   });
 
@@ -72,17 +74,36 @@ void main() {
     expect(song.imageUrl, 'https://c.saavncdn.com/871/cover.jpg');
   });
 
+  test('BrutalSong rejects non-network online media sources', () {
+    final song = BrutalSong.fromJioSaavn({
+      'id': 'unsafe',
+      'title': 'Unsafe',
+      'media_url': 'file:///data/user/0/private.mp3',
+      'image': 'data:image/png;base64,AAAA',
+    });
+
+    expect(song.data, isEmpty);
+    expect(song.uri, isEmpty);
+    expect(song.imageUrl, isEmpty);
+  });
+
   test('PlaylistModel round trips song ids', () {
+    final sourceIds = <String>['1', '2'];
     final playlist = PlaylistModel(
       id: 'one',
       name: 'Sharp Corners',
-      songIds: const ['1', '2'],
+      songIds: sourceIds,
       createdAt: DateTime.utc(2026),
     );
+    sourceIds.add('mutated');
 
+    final json = playlist.toJson();
+    (json['songIds']! as List<String>).add('json-only');
     final restored = PlaylistModel.fromJson(playlist.toJson());
 
     expect(restored.name, 'Sharp Corners');
     expect(restored.songIds, ['1', '2']);
+    expect(playlist.songIds, ['1', '2']);
+    expect(() => playlist.songIds.add('nope'), throwsUnsupportedError);
   });
 }

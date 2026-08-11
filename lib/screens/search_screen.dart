@@ -6,11 +6,34 @@ import '../models/song_model.dart';
 import '../providers/music_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/add_to_playlist_sheet.dart';
+import '../widgets/adaptive_choice_group.dart';
 import '../widgets/brutal_button.dart';
+import '../widgets/operation_feedback.dart';
 import '../widgets/song_card.dart';
 
-class SearchScreen extends StatelessWidget {
+class SearchScreen extends StatefulWidget {
   const SearchScreen({super.key});
+
+  @override
+  State<SearchScreen> createState() => _SearchScreenState();
+}
+
+class _SearchScreenState extends State<SearchScreen> {
+  late final TextEditingController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(
+      text: context.read<MusicProvider>().searchQuery,
+    );
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -23,9 +46,19 @@ class SearchScreen extends StatelessWidget {
     final hasResults = showPlaylistResults
         ? playlistResults.isNotEmpty
         : songResults.isNotEmpty;
+    if (_controller.text != music.searchQuery) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final nextQuery = context.read<MusicProvider>().searchQuery;
+        if (_controller.text == nextQuery) return;
+        _controller.value = TextEditingValue(
+          text: nextQuery,
+          selection: TextSelection.collapsed(offset: nextQuery.length),
+        );
+      });
+    }
 
     return CustomScrollView(
-      cacheExtent: 900,
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
@@ -46,9 +79,11 @@ class SearchScreen extends StatelessWidget {
                     boxShadow: AppTheme.hardShadow,
                   ),
                   child: TextField(
+                    controller: _controller,
                     autofocus: false,
                     onChanged: music.setSearchQuery,
                     style: const TextStyle(
+                      color: Colors.black,
                       fontSize: 20,
                       fontWeight: FontWeight.w900,
                     ),
@@ -58,6 +93,7 @@ class SearchScreen extends StatelessWidget {
                         color: Colors.black,
                       ),
                       hintText: _hintForFilter(music.searchFilter),
+                      hintStyle: const TextStyle(color: Colors.black54),
                       border: InputBorder.none,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 16,
@@ -122,6 +158,7 @@ class SearchScreen extends StatelessWidget {
                   key: ValueKey(song.id),
                   song: song,
                   queue: songResults,
+                  index: index,
                   onAddToPlaylist: () => showAddToPlaylistSheet(context, song),
                 );
               },
@@ -168,40 +205,33 @@ class _SearchFilterStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.watch<MusicProvider>().activePalette;
-    final chips = [
-      (SearchFilter.song, 'Song', palette.yellow),
-      (SearchFilter.artist, 'Artist', palette.green),
-      (SearchFilter.album, 'Album', palette.orange),
-      (SearchFilter.playlist, 'Playlist', palette.purple),
+    final choices = [
+      AdaptiveChoice(
+        value: SearchFilter.song,
+        label: 'Song',
+        color: palette.yellow,
+      ),
+      AdaptiveChoice(
+        value: SearchFilter.artist,
+        label: 'Artist',
+        color: palette.green,
+      ),
+      AdaptiveChoice(
+        value: SearchFilter.album,
+        label: 'Album',
+        color: palette.orange,
+      ),
+      AdaptiveChoice(
+        value: SearchFilter.playlist,
+        label: 'Playlist',
+        color: palette.purple,
+      ),
     ];
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final chip in chips)
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: ChoiceChip(
-                selected: selected == chip.$1,
-                label: Text(chip.$2),
-                onSelected: (_) => onChanged(chip.$1),
-                showCheckmark: false,
-                selectedColor: chip.$3,
-                backgroundColor: Theme.of(context).colorScheme.onSurface,
-                side: const BorderSide(color: Colors.black, width: 3),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                labelStyle: const TextStyle(
-                  color: Colors.black,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 14,
-                ),
-              ),
-            ),
-        ],
-      ),
+    return AdaptiveChoiceGroup<SearchFilter>(
+      choices: choices,
+      selected: selected,
+      onChanged: onChanged,
     );
   }
 }
@@ -271,9 +301,12 @@ class _PlaylistSearchCard extends StatelessWidget {
                   compact: true,
                   onPressed: songs.isEmpty
                       ? null
-                      : () => context.read<MusicProvider>().playSong(
-                          songs.first,
-                          queue: songs,
+                      : () => runOperationWithFeedback(
+                          context,
+                          action: 'Could not play the search results',
+                          operation: () => context
+                              .read<MusicProvider>()
+                              .playSong(songs.first, queue: songs),
                         ),
                 ),
               ),
@@ -359,6 +392,7 @@ class _PlaylistSearchSheet extends StatelessWidget {
                   key: ValueKey('${playlist.id}-${song.id}'),
                   song: song,
                   queue: songs,
+                  index: index,
                   onAddToPlaylist: () => showAddToPlaylistSheet(context, song),
                 );
               },

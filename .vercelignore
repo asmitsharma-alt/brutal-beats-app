@@ -1,0 +1,19 @@
+# Ignore source code, native platform dirs, and heavy build folders
+.dart_tool/
+.agents/
+android/
+ios/
+windows/
+linux/
+macos/
+lib/
+screenshot/
+test/
+tool/
+coverage/
+.git/
+node_modules/
+
+# Ignore intermediate build files, keeping only build/web
+build/*
+!build/web/

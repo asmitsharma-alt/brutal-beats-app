@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../models/song_model.dart';
 import '../providers/music_provider.dart';
 import '../theme/app_theme.dart';
+import '../widgets/adaptive_choice_group.dart';
 import '../widgets/add_to_playlist_sheet.dart';
 import '../widgets/brutal_button.dart';
 import '../widgets/song_card.dart';
@@ -13,16 +14,32 @@ class HomeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
-    final palette = music.activePalette;
-    final songs = music.visibleSongs;
+    final music = context.read<MusicProvider>();
+    final (
+      palette,
+      songs,
+      isLoading,
+      errorMessage,
+      searchQuery,
+      category,
+      allSongs,
+    ) = context.select(
+      (MusicProvider m) => (
+        m.activePalette,
+        m.visibleSongs,
+        m.isLoading,
+        m.errorMessage,
+        m.searchQuery,
+        m.category,
+        m.songs,
+      ),
+    );
 
     return RefreshIndicator(
       color: Colors.black,
       backgroundColor: palette.yellow,
       onRefresh: music.rescanLibrary,
       child: CustomScrollView(
-        cacheExtent: 900,
         physics: const AlwaysScrollableScrollPhysics(),
         slivers: [
           SliverPadding(
@@ -35,17 +52,14 @@ class HomeScreen extends StatelessWidget {
                       Expanded(
                         child: Text(
                           'Brutal Beats',
-                          style: Theme.of(context).textTheme.headlineLarge
-                              ?.copyWith(
-                                color: Theme.of(
-                                  context,
-                                ).colorScheme.onSurfaceVariant,
-                                fontSize: 38,
-                              ),
+                          style: Theme.of(
+                            context,
+                          ).textTheme.headlineLarge?.copyWith(fontSize: 38),
                         ),
                       ),
                       BrutalButton(
                         icon: Icons.refresh_rounded,
+                        semanticLabel: 'Rescan library',
                         backgroundColor: palette.cyan,
                         onPressed: music.rescanLibrary,
                       ),
@@ -55,22 +69,22 @@ class HomeScreen extends StatelessWidget {
                   _SourceTabs(palette: palette),
                   const SizedBox(height: 16),
                   _SearchBox(
-                    value: music.searchQuery,
+                    value: searchQuery,
                     onChanged: music.setSearchQuery,
                   ),
                   const SizedBox(height: 16),
                   _CategoryStrip(
-                    selected: music.category,
+                    selected: category,
                     onChanged: music.setCategory,
                   ),
                   const SizedBox(height: 18),
-                  _LibraryStats(songs: music.songs),
+                  _LibraryStats(songs: allSongs),
                   const SizedBox(height: 18),
                 ],
               ),
             ),
           ),
-          if (music.isLoading)
+          if (isLoading)
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(18, 0, 18, 130),
               sliver: SliverToBoxAdapter(
@@ -88,11 +102,11 @@ class HomeScreen extends StatelessWidget {
                 child: _BrutalMessage(
                   color: palette.pink,
                   title: 'No tracks on this shelf',
-                  body: music.errorMessage != null
-                      ? music.errorMessage!
-                      : music.searchQuery.isEmpty
-                      ? 'Pull down to rescan, add a folder in Settings, or add audio files to your device.'
-                      : 'Try a different title, artist, or album.',
+                  body:
+                      errorMessage ??
+                      (searchQuery.isEmpty
+                          ? 'Pull down to rescan, add a folder in Settings, or add audio files to your device.'
+                          : 'Try a different title, artist, or album.'),
                 ),
               ),
             )
@@ -107,6 +121,7 @@ class HomeScreen extends StatelessWidget {
                     key: ValueKey(song.id),
                     song: song,
                     queue: songs,
+                    index: index,
                     onAddToPlaylist: () =>
                         showAddToPlaylistSheet(context, song),
                   );
@@ -126,13 +141,14 @@ class _SourceTabs extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
+    final selectedTab = context.select((MusicProvider m) => m.selectedTab);
+    final music = context.read<MusicProvider>();
     final theme = Theme.of(context);
 
     return Container(
       padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
-        color: theme.colorScheme.onSurface,
+        color: theme.colorScheme.surface,
         border: Border.all(color: Colors.black, width: 3),
         borderRadius: BorderRadius.circular(18),
         boxShadow: AppTheme.hardShadow,
@@ -144,7 +160,7 @@ class _SourceTabs extends StatelessWidget {
               label: 'Library',
               icon: Icons.library_music_rounded,
               color: palette.yellow,
-              active: music.selectedTab == 0,
+              active: selectedTab == 0,
               onTap: () => music.setSelectedTab(0),
             ),
           ),
@@ -199,11 +215,15 @@ class _SourceTabButton extends StatelessWidget {
             children: [
               Icon(icon, color: Colors.black, size: 20),
               const SizedBox(width: 8),
-              Text(
-                label,
-                style: const TextStyle(
-                  color: Colors.black,
-                  fontWeight: FontWeight.w900,
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.black,
+                    fontWeight: FontWeight.w900,
+                  ),
                 ),
               ),
             ],
@@ -254,7 +274,7 @@ class _SearchBoxState extends State<_SearchBox> {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.onSurface,
+        color: Theme.of(context).colorScheme.surface,
         border: Border.all(color: Colors.black, width: 3),
         borderRadius: BorderRadius.circular(20),
         boxShadow: AppTheme.hardShadow,
@@ -262,9 +282,16 @@ class _SearchBoxState extends State<_SearchBox> {
       child: TextField(
         controller: _controller,
         onChanged: widget.onChanged,
-        style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
-        decoration: const InputDecoration(
-          prefixIcon: Icon(Icons.search_rounded, color: Colors.black),
+        style: TextStyle(
+          color: Theme.of(context).colorScheme.onSurface,
+          fontSize: 18,
+          fontWeight: FontWeight.w900,
+        ),
+        decoration: InputDecoration(
+          prefixIcon: Icon(
+            Icons.search_rounded,
+            color: Theme.of(context).colorScheme.onSurface,
+          ),
           hintText: 'Search songs',
           border: InputBorder.none,
           contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 16),
@@ -283,40 +310,33 @@ class _CategoryStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = context.watch<MusicProvider>().activePalette;
-    final chips = [
-      (LibraryCategory.all, 'All', palette.yellow),
-      (LibraryCategory.favorites, 'Favorites', palette.pink),
-      (LibraryCategory.recentlyPlayed, 'Recent', palette.cyan),
-      (LibraryCategory.albums, 'Albums', palette.green),
+    final choices = [
+      AdaptiveChoice(
+        value: LibraryCategory.all,
+        label: 'All',
+        color: palette.yellow,
+      ),
+      AdaptiveChoice(
+        value: LibraryCategory.favorites,
+        label: 'Favorites',
+        color: palette.pink,
+      ),
+      AdaptiveChoice(
+        value: LibraryCategory.recentlyPlayed,
+        label: 'Recent',
+        color: palette.cyan,
+      ),
+      AdaptiveChoice(
+        value: LibraryCategory.albums,
+        label: 'Albums',
+        color: palette.green,
+      ),
     ];
 
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        children: [
-          for (final chip in chips)
-            Padding(
-              padding: const EdgeInsets.only(right: 10),
-              child: ChoiceChip(
-                selected: selected == chip.$1,
-                label: Text(chip.$2),
-                onSelected: (_) => onChanged(chip.$1),
-                showCheckmark: false,
-                selectedColor: chip.$3,
-                backgroundColor: Theme.of(context).colorScheme.onSurface,
-                side: const BorderSide(color: Colors.black, width: 3),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                labelStyle: const TextStyle(
-                  color: Colors.black,
-                  fontWeight: FontWeight.w900,
-                  fontSize: 14,
-                ),
-              ),
-            ),
-        ],
-      ),
+    return AdaptiveChoiceGroup<LibraryCategory>(
+      choices: choices,
+      selected: selected,
+      onChanged: onChanged,
     );
   }
 }

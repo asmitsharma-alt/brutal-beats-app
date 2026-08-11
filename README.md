@@ -1,147 +1,177 @@
-<div align="center">
-  <h1>🎸 Brutal Beats</h1>
-  <p><strong>A bold, ultra-tactile, Neo-Brutalist local & streaming music player for Android.</strong></p>
-  
-  [![Flutter](https://img.shields.io/badge/Flutter-02569B?style=for-the-badge&logo=flutter&logoColor=white)](https://flutter.dev/)
-  [![Dart](https://img.shields.io/badge/Dart-0175C2?style=for-the-badge&logo=dart&logoColor=white)](https://dart.dev/)
-  [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](https://opensource.org/licenses/MIT)
-</div>
+# Brutal Beats
 
----
-
-## 🎵 Overview
-
-**Brutal Beats** is a highly optimized, gesture-driven music player built with Flutter. Rejecting the modern trends of soft glassmorphism and minimal floating elements, this app fully embraces **Neo-Brutalism**. It features harsh 100% black drop shadows, thick borders, heavy typography, and vivid, eye-watering color palettes. 
-
-It doesn't just look physical; it *feels* physical. Every action is tied to a custom haptic feedback engine, giving you raw, tactile responses when skipping tracks, favoriting songs, or navigating the app.
-
----
-
-## ✨ Features
-
-- **Neo-Brutalist UI**: Striking visuals featuring bold colors (Cyber Yellow, Neon Pink, Toxic Green) and hard geometric shadows.
-- **Dual Source Library**: Play your high-res local files, or seamlessly stream and search via JioSaavn integration.
-- **Buttery Smooth Performance**: Aggressive use of `RepaintBoundary`, state memoization, and `AnimatedSwitcher` ensures 60/120fps scrolling even with massive libraries.
-- **Background Playback**: Full support for Android background audio services, lock screen controls, and media notifications.
-- **Synced Lyrics Panel**: Read embedded lyrics with a smooth slide-over panel.
-
----
-
-## 📖 How to Use (Detailed Guide)
-
-Brutal Beats is designed to be completely navigated by physical feeling and gestures, minimizing the need to hunt for tiny buttons.
-
-### 1. Initial Setup & Library Scanning
-- Upon opening the app for the first time, you will be asked to grant **Storage Permissions**.
-- To scan your music, tap the settings gear, navigate to **Folders**, and select the exact directory where your music is stored (e.g., `Downloads/Music`). 
-- Tap the **Refresh** icon on the Home Screen to build your library.
-
-### 2. The Home Screen
-- **Source Tabs**: Toggle instantly between your **Local Library** and the **JioSaavn** streaming catalog.
-- **Category Strip**: Filter your view instantly between *All*, *Favorites*, *Recent*, and grouped *Albums*.
-- **Search Bar**: Live, as-you-type filtering of both local files and online streams.
-- **Song Cards**: Tap any card to start playing. Tap the 🤍 heart icon on the card to quick-add it to your favorites.
-
-### 3. The "Now Playing" Screen & Gestures
-When you maximize the player, the interface relies entirely on screen-wide gestures:
-- **Play / Pause**: Tap *once* anywhere on the main album art.
-- **Add to Favorites**: **Double-tap** the album art rapidly. You will feel a strong haptic vibration and see a heart burst animation.
-- **Skip Track**: **Swipe Left** or **Swipe Right** across the album art to navigate your queue.
-- **Add to Playlist**: **Long-press** the album art to slide up the playlist management sheet.
-- **Dismiss Player**: **Swipe Down** anywhere on the screen with velocity to minimize the player back into the bottom of the screen.
-
-### 4. The Mini-Player
-When minimized, the player sits at the bottom of your screen with an ultra-thin live progress strip.
-- **Maximize**: Tap the mini-player once to bring up the full player.
-- **Quick Skip**: Swipe left or right directly on the mini-player block to skip songs without maximizing.
-- **Play/Pause**: Use the dedicated chunky play/pause button on the right side.
-
-### 5. Lyrics
-- Swipe **Up** from the bottom of the "Now Playing" screen to slide the Lyrics Panel over the album art.
-- You can still use standard gestures (tap to pause, swipe to skip) while the lyrics panel is active!
-- Tap the lyrics panel directly to dismiss it back down.
-
----
-
-## 📸 Screenshots
-
-<p float="left">
-  <img src="screenshot/home%20screen.png" width="200" alt="Home Screen" />
-  <img src="screenshot/playes%20page.png" width="200" alt="Player Screen" /> 
-  <img src="screenshot/lyrics.png" width="200" alt="Lyrics Screen" />
+<p align="center">
+  <img src="assets/icon/app_icon_store_512.png" width="140" alt="Brutal Beats logo" />
 </p>
 
----
+Brutal Beats is a bold Neo-Brutalist music player for Android. It plays local audio files, supports background playback, shows lyrics, and can search online music through a JioSaavn-compatible API.
 
-## 🛠️ Tech Stack & Packages
+## Download
 
-- **Framework**: [Flutter](https://flutter.dev/)
-- **State Management**: `provider` (Clean, scalable MVVM approach)
-- **Audio Engine**: `just_audio` & `just_audio_background` (Robust gapless playback and background service integration)
-- **Library Scanning**: `on_audio_query` (Lightning-fast local device media indexing)
-- **Storage**: `shared_preferences` (Persistent local state)
-- **Colors**: `palette_generator` (Dynamic theme extraction from album artwork)
+Download the latest APK from the releases page:
 
----
+```text
+https://github.com/kushsneha/brutal-beats/releases/latest
+```
 
-## 🚀 Getting Started
+Install the APK on an Android phone, then allow music/storage permissions when the app opens.
 
-### Prerequisites
-- Flutter SDK (`>=3.11.1`)
-- Android Studio / Android SDK
-- A physical Android device or emulator with local MP3/FLAC files loaded.
+## Screenshots
 
-### Installation
+<p float="left">
+  <img src="screenshot/home%20screen.png" width="220" alt="Home screen" />
+  <img src="screenshot/playes%20page.png" width="220" alt="Player screen" />
+  <img src="screenshot/lyrics.png" width="220" alt="Lyrics screen" />
+</p>
 
-1. **Clone the repository**
-   ```bash
-   git clone https://github.com/asmitsharma-alt/brutal-beats-app.git
-   cd brutal-beats-app
-   ```
+## Features
 
-2. **Install Dependencies**
-   ```bash
-   flutter pub get
-   ```
+- Local music library scanning.
+- JioSaavn search and streaming support.
+- Full-screen Now Playing view with gesture controls.
+- Mini player with quick play/pause and swipe-to-skip.
+- Favorites and playlist actions.
+- Lyrics panel.
+- Background playback with Android media controls.
+- Gapless queue playback with optional 2–8 second crossfade.
+- Stop-after-current playback control.
+- Smart playlists for recently added, most played, never played, and folders.
+- Per-song play counts and listening statistics.
+- Android Auto browsing, queue control, and voice search.
+- Versioned backup and restore for playlists, history, statistics, and settings.
+- High-contrast Neo-Brutalist visual style.
 
-3. **Run the App**
-   ```bash
-   flutter run
-   ```
-   *Note: To test the local file scanning, ensure you run this on a real device or an emulator that has music files inside its storage!*
+## How to Use
 
----
+### First Launch
 
-## 📦 Building for Production
+1. Open Brutal Beats.
+2. Grant audio/music permission when Android asks.
+3. Go to **Settings**.
+4. Open **Folders**.
+5. Select the folder where your songs are stored.
+6. Return to Home and tap refresh to scan your library.
 
-To compile a highly optimized, release-ready APK for your Android device:
+### Home Screen
+
+- Use the top source switcher to choose local songs or JioSaavn search.
+- Use category filters to view all songs, favorites, recent songs, or albums.
+- Use search to find local tracks or online tracks.
+- Tap any song card to start playback.
+- Tap the heart button on a song card to add or remove a favorite.
+
+### Player Screen
+
+- Tap album art once to play or pause.
+- Double-tap album art to favorite the current song.
+- Swipe left or right on album art to skip.
+- Long-press album art to open playlist actions.
+- Swipe down to minimize the player.
+
+### Mini Player
+
+- Tap the mini player to reopen Now Playing.
+- Swipe left or right on the mini player to skip tracks.
+- Use the play/pause button for quick control.
+
+### Lyrics
+
+- Swipe up from Now Playing to open lyrics.
+- Tap the lyrics panel to close it.
+
+## Build From Source
+
+### Requirements
+
+- Flutter SDK `>=3.8.1`
+- Android SDK
+- Java 17
+- Android device or emulator
+
+### Download Source
+
+```bash
+git clone https://github.com/kushsneha/brutal-beats.git
+cd brutal-beats
+```
+
+### Install Packages
+
+```bash
+flutter pub get
+```
+
+### Run Debug Build
+
+```bash
+flutter run
+```
+
+### Build Release APK
+
+Release builds never fall back to Android's debug signing key. Before building
+an installable release, copy the signing template and fill in every value:
+
+```bash
+cp android/key.properties.example android/key.properties
+```
+
+`storeFile` is resolved relative to the `android/` directory. Keep both the
+keystore and `key.properties` private; they are ignored by Git. CI can provide
+the same configuration with these environment variables instead:
+
+- `BRUTAL_BEATS_STORE_FILE`
+- `BRUTAL_BEATS_STORE_PASSWORD`
+- `BRUTAL_BEATS_KEY_ALIAS`
+- `BRUTAL_BEATS_KEY_PASSWORD`
+
+All four values are required. A partial configuration fails immediately. With
+no signing configuration, Gradle may compile an unsigned release artifact, but
+that artifact cannot be installed or published as a signed app.
 
 ```bash
 flutter build apk --release
 ```
-The compiled APK will be located at:
-`build/app/outputs/flutter-apk/app-release.apk`
 
----
+The APK is created here:
 
-## 🤝 Contributing
+```text
+build/app/outputs/flutter-apk/app-release.apk
+```
 
-Contributions, issues, and feature requests are welcome! 
-If you want to add a new feature, please ensure it aligns with the strict **Neo-Brutalist** design system (thick borders, no soft shadows, high contrast).
+### Install Release APK With ADB
 
-1. Fork the Project
-2. Create your Feature Branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your Changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the Branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
+```bash
+adb install -r build/app/outputs/flutter-apk/app-release.apk
+```
 
----
+## Project Structure
 
-## 📄 License
+```text
+lib/        Flutter app source
+android/    Android project files
+assets/     App icon assets
+screenshot/ README screenshots
+test/       Tests
+tool/       Utility scripts
+```
 
-Distributed under the MIT License. See `LICENSE` for more information.
+## API Credit
 
----
-<div align="center">
-  <i>Made with loud music and lots of caffeine.</i>
-</div>
+Online music search is powered through a JioSaavn-compatible API approach based on:
+
+```text
+https://github.com/sumitkolhe/jiosaavn-api.git
+```
+
+## Release
+
+The first release includes:
+
+- Release APK.
+- App logo asset.
+- Source archive from GitHub.
+
+## License
+
+Distributed under the MIT License.

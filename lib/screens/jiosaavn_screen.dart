@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../models/song_model.dart';
 import '../providers/music_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/add_to_playlist_sheet.dart';
@@ -30,14 +31,24 @@ class _JioSaavnScreenState extends State<JioSaavnScreen> {
     super.dispose();
   }
 
+  bool _isLoading(MusicProvider music) => music.isJioSaavnLoading;
+
+  String? _error(MusicProvider music) => music.jioSaavnError;
+
+  List<BrutalSong> songsFor(MusicProvider music) => music.jioSaavnSongs;
+
+  String _sourceName(OnlineSource source) => 'JioSaavn';
+
   @override
   Widget build(BuildContext context) {
     final music = context.watch<MusicProvider>();
     final palette = music.activePalette;
-    final songs = music.jioSaavnSongs;
+    final songs = songsFor(music);
+    final isLoading = _isLoading(music);
+    final error = _error(music);
+    final sourceName = _sourceName(music.onlineSource);
 
     return CustomScrollView(
-      cacheExtent: 900,
       slivers: [
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(18, 14, 18, 0),
@@ -48,7 +59,7 @@ class _JioSaavnScreenState extends State<JioSaavnScreen> {
                 Row(
                   children: [
                     Text(
-                      'JS',
+                      'NET',
                       style: Theme.of(context).textTheme.headlineLarge,
                     ),
                     const SizedBox(width: 12),
@@ -79,6 +90,7 @@ class _JioSaavnScreenState extends State<JioSaavnScreen> {
                           textInputAction: TextInputAction.search,
                           onSubmitted: music.searchJioSaavn,
                           style: const TextStyle(
+                            color: Colors.black,
                             fontSize: 20,
                             fontWeight: FontWeight.w900,
                           ),
@@ -88,6 +100,7 @@ class _JioSaavnScreenState extends State<JioSaavnScreen> {
                               color: Colors.black,
                             ),
                             hintText: 'Search internet songs',
+                            hintStyle: TextStyle(color: Colors.black54),
                             border: InputBorder.none,
                             contentPadding: EdgeInsets.symmetric(
                               horizontal: 16,
@@ -98,7 +111,7 @@ class _JioSaavnScreenState extends State<JioSaavnScreen> {
                       ),
                       IconButton(
                         tooltip: 'Search',
-                        icon: music.isJioSaavnLoading
+                        icon: isLoading
                             ? const SizedBox.square(
                                 dimension: 24,
                                 child: CircularProgressIndicator(
@@ -110,9 +123,7 @@ class _JioSaavnScreenState extends State<JioSaavnScreen> {
                                 Icons.search_rounded,
                                 color: Colors.black,
                               ),
-                        onPressed: music.isJioSaavnLoading
-                            ? null
-                            : () => music.searchJioSaavn(_controller.text),
+                        onPressed: () => music.searchJioSaavn(_controller.text),
                       ),
                       const SizedBox(width: 8),
                     ],
@@ -123,19 +134,19 @@ class _JioSaavnScreenState extends State<JioSaavnScreen> {
             ),
           ),
         ),
-        if (music.isJioSaavnLoading)
+        if (isLoading)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(18, 0, 18, 130),
             sliver: SliverToBoxAdapter(
               child: _JsMessage(
                 color: palette.orange,
                 icon: Icons.downloading_rounded,
-                title: 'Searching JS',
-                body: 'Finding playable JioSaavn results...',
+                title: 'Searching $sourceName',
+                body: 'Finding playable $sourceName results...',
               ),
             ),
           )
-        else if (music.jioSaavnError != null)
+        else if (error != null)
           SliverPadding(
             padding: const EdgeInsets.fromLTRB(18, 0, 18, 130),
             sliver: SliverToBoxAdapter(
@@ -143,7 +154,7 @@ class _JioSaavnScreenState extends State<JioSaavnScreen> {
                 color: palette.pink,
                 icon: Icons.cloud_off_rounded,
                 title: 'No stream found',
-                body: music.jioSaavnError!,
+                body: error,
               ),
             ),
           )
@@ -155,7 +166,9 @@ class _JioSaavnScreenState extends State<JioSaavnScreen> {
                 color: palette.yellow,
                 icon: Icons.public_rounded,
                 title: 'Internet search',
-                body: 'Search a song name and tap a result to play it.',
+                body:
+                    'Search a song name to see results from JioSaavn. '
+                    'Tap a result to play it.',
               ),
             ),
           )
@@ -170,6 +183,7 @@ class _JioSaavnScreenState extends State<JioSaavnScreen> {
                   key: ValueKey(song.id),
                   song: song,
                   queue: songs,
+                  index: index,
                   onAddToPlaylist: () => showAddToPlaylistSheet(context, song),
                 );
               },

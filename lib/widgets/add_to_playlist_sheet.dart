@@ -5,6 +5,7 @@ import '../models/song_model.dart';
 import '../providers/music_provider.dart';
 import '../theme/app_theme.dart';
 import 'brutal_button.dart';
+import 'operation_feedback.dart';
 
 Future<void> showAddToPlaylistSheet(BuildContext context, BrutalSong song) {
   return showModalBottomSheet<void>(
@@ -117,10 +118,22 @@ class _AddToPlaylistSheet extends StatelessWidget {
                           onPressed: alreadyAdded
                               ? null
                               : () async {
-                                  await context
-                                      .read<MusicProvider>()
-                                      .addSongToPlaylist(playlist.id, song);
-                                  if (context.mounted) Navigator.pop(context);
+                                  try {
+                                    await context
+                                        .read<MusicProvider>()
+                                        .addSongToPlaylist(playlist.id, song);
+                                  } catch (error) {
+                                    if (!context.mounted) return;
+                                    showOperationFailure(
+                                      context,
+                                      action: 'Could not add song to playlist',
+                                      error: error,
+                                    );
+                                    return;
+                                  }
+                                  if (context.mounted) {
+                                    Navigator.pop(context);
+                                  }
                                 },
                         ),
                       ],

@@ -9,6 +9,7 @@ import '../providers/music_provider.dart';
 import '../utils/duration_formatter.dart';
 import '../widgets/artwork_tile.dart';
 import '../widgets/lyrics_panel.dart';
+import '../widgets/operation_feedback.dart';
 
 class LandscapePlayerLayout extends StatefulWidget {
   const LandscapePlayerLayout({super.key, required this.song});
@@ -23,24 +24,37 @@ class _LandscapePlayerLayoutState extends State<LandscapePlayerLayout> {
 
   void _swipe(DragEndDetails d, MusicProvider m) {
     final v = d.primaryVelocity ?? 0;
-    if (v < -280) { setState(() => _slideDir = 1);  m.next(); }
-    else if (v > 280) { setState(() => _slideDir = -1); m.previous(); }
+    if (v < -280) {
+      setState(() => _slideDir = 1);
+      runOperationWithFeedback(
+        context,
+        action: 'Could not play the next track',
+        operation: m.next,
+      );
+    } else if (v > 280) {
+      setState(() => _slideDir = -1);
+      runOperationWithFeedback(
+        context,
+        action: 'Could not play the previous track',
+        operation: m.previous,
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final music  = context.watch<MusicProvider>();
-    final palette = music.activePalette;
-    final tc     = Theme.of(context).textTheme.bodyLarge?.color ?? Colors.white;
-    final ac     = palette.pink;
-    final dom    = music.dominantColor;
+    final music = context.read<MusicProvider>();
+    final (palette, dom) = context.select(
+      (MusicProvider m) => (m.activePalette, m.dominantColor),
+    );
+    final tc = Theme.of(context).textTheme.bodyLarge?.color ?? Colors.white;
+    final ac = palette.pink;
     final screenH = MediaQuery.sizeOf(context).height;
     final artSize = math.min(screenH - 40, 290.0);
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-
         // ═══════════════════════════════════════════════
         // LEFT — artwork panel
         // ═══════════════════════════════════════════════
@@ -52,7 +66,11 @@ class _LandscapePlayerLayoutState extends State<LandscapePlayerLayout> {
               // Artwork + gestures
               GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onTap: music.togglePlayPause,
+                onTap: () => runOperationWithFeedback(
+                  context,
+                  action: 'Could not change playback',
+                  operation: music.togglePlayPause,
+                ),
                 onHorizontalDragEnd: (d) => _swipe(d, music),
                 child: Center(
                   child: Padding(
@@ -61,10 +79,7 @@ class _LandscapePlayerLayoutState extends State<LandscapePlayerLayout> {
                       duration: const Duration(milliseconds: 450),
                       layoutBuilder: (current, previous) => Stack(
                         alignment: Alignment.center,
-                        children: [
-                          ...previous,
-                          ?current,
-                        ],
+                        children: [...previous, ?current],
                       ),
                       transitionBuilder: (child, anim) {
                         final isIn =
@@ -83,7 +98,9 @@ class _LandscapePlayerLayoutState extends State<LandscapePlayerLayout> {
                         return SlideTransition(
                           position: Tween<Offset>(
                             begin: Offset(
-                              isIn ? _slideDir.toDouble() : -_slideDir.toDouble(),
+                              isIn
+                                  ? _slideDir.toDouble()
+                                  : -_slideDir.toDouble(),
                               0,
                             ),
                             end: Offset.zero,
@@ -94,15 +111,26 @@ class _LandscapePlayerLayoutState extends State<LandscapePlayerLayout> {
                               end: isIn ? 1.0 : 0.88,
                             ).animate(curve),
                             child: FadeTransition(
-                              opacity: Tween<double>(
-                                begin: isIn ? 0.0 : 1.0,
-                                end: isIn ? 1.0 : 0.0,
-                              ).animate(CurvedAnimation(
-                                parent: anim,
-                                curve: isIn
-                                    ? const Interval(0.0, 0.6, curve: Curves.easeOut)
-                                    : const Interval(0.0, 0.4, curve: Curves.easeIn),
-                              )),
+                              opacity:
+                                  Tween<double>(
+                                    begin: isIn ? 0.0 : 1.0,
+                                    end: isIn ? 1.0 : 0.0,
+                                  ).animate(
+                                    CurvedAnimation(
+                                      parent: anim,
+                                      curve: isIn
+                                          ? const Interval(
+                                              0.0,
+                                              0.6,
+                                              curve: Curves.easeOut,
+                                            )
+                                          : const Interval(
+                                              0.0,
+                                              0.4,
+                                              curve: Curves.easeIn,
+                                            ),
+                                    ),
+                                  ),
                               child: child,
                             ),
                           ),
@@ -122,17 +150,21 @@ class _LandscapePlayerLayoutState extends State<LandscapePlayerLayout> {
 
               // Back button
               Positioned(
-                top: 4, left: 4,
+                top: 4,
+                left: 4,
                 child: _GlassIconBtn(
                   icon: Icons.arrow_back_rounded,
                   color: tc,
+                  semanticLabel: 'Close player',
                   onTap: () => Navigator.of(context).pop(),
                 ),
               ),
 
               // Playing indicator dot at bottom-center
               Positioned(
-                bottom: 12, left: 0, right: 0,
+                bottom: 12,
+                left: 0,
+                right: 0,
                 child: StreamBuilder<bool>(
                   stream: music.musicService.playingStream,
                   initialData: music.musicService.isPlaying,
@@ -184,7 +216,6 @@ class _LandscapePlayerLayoutState extends State<LandscapePlayerLayout> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-
               // Header row: title/artist + queue button
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 10, 10, 0),
@@ -222,8 +253,8 @@ class _LandscapePlayerLayoutState extends State<LandscapePlayerLayout> {
                     _GlassIconBtn(
                       icon: Icons.lyrics_rounded,
                       color: ac,
+                      semanticLabel: 'Lyrics shown',
                       size: 20,
-                      onTap: () {},
                     ),
                   ],
                 ),
@@ -286,7 +317,7 @@ class _ArtCard extends StatelessWidget {
           song: song,
           size: size,
           borderWidth: 0,
-          fallbackColor: dominantColor ?? Theme.of(context).colorScheme.onSurface,
+          fallbackColor: dominantColor ?? Theme.of(context).colorScheme.surface,
         ),
       ),
     );
@@ -300,33 +331,43 @@ class _GlassIconBtn extends StatelessWidget {
   const _GlassIconBtn({
     required this.icon,
     required this.color,
-    required this.onTap,
+    required this.semanticLabel,
+    this.onTap,
     this.size = 22,
   });
   final IconData icon;
   final Color color;
+  final String semanticLabel;
   final double size;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Semantics(
+      label: semanticLabel,
+      button: onTap != null,
       onTap: onTap,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(12),
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-          child: Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: Colors.white.withValues(alpha: 0.18),
-                width: 1,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: BackdropFilter(
+              filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
+              child: Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.18),
+                    width: 1,
+                  ),
+                ),
+                child: Icon(icon, color: color, size: size),
               ),
             ),
-            child: Icon(icon, color: color, size: size),
           ),
         ),
       ),
@@ -343,11 +384,12 @@ class _LsControlBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final music = context.watch<MusicProvider>();
-    final palette = music.activePalette;
+    final music = context.read<MusicProvider>();
+    final (palette, dom) = context.select(
+      (MusicProvider m) => (m.activePalette, m.dominantColor),
+    );
     final tc = Theme.of(context).textTheme.bodyLarge?.color ?? Colors.white;
     final ac = palette.pink;
-    final dom = music.dominantColor;
 
     return ClipRect(
       child: BackdropFilter(
@@ -360,149 +402,82 @@ class _LsControlBar extends StatelessWidget {
               top: BorderSide(color: tc.withValues(alpha: 0.14), width: 1),
             ),
           ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Progress row: time — scrubber — time
-              StreamBuilder<Duration>(
-                stream: music.musicService.positionStream,
-                initialData: music.musicService.currentPosition,
-                builder: (_, posSnap) {
-                  final pos = posSnap.data ?? Duration.zero;
-                  return StreamBuilder<Duration?>(
-                    stream: music.musicService.durationStream,
-                    initialData: music.musicService.currentDuration,
-                    builder: (_, durSnap) {
-                      final dur = durSnap.data ?? song.duration;
-                      final ratio = dur.inMilliseconds > 0
-                          ? (pos.inMilliseconds / dur.inMilliseconds).clamp(0.0, 1.0)
-                          : 0.0;
-                      return Row(
-                        children: [
-                          Text(
-                            formatDuration(pos),
-                            style: TextStyle(
-                              color: tc.withValues(alpha: 0.65),
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              fontFeatures: [const FontFeature.tabularFigures()],
-                            ),
+          child: RepaintBoundary(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                // Progress row: time — scrubber — time
+                StreamBuilder<Duration>(
+                  stream: music.musicService.positionStream,
+                  initialData: music.musicService.currentPosition,
+                  builder: (_, posSnap) {
+                    final pos = posSnap.data ?? Duration.zero;
+                    return StreamBuilder<Duration?>(
+                      stream: music.musicService.durationStream,
+                      initialData: music.musicService.currentDuration,
+                      builder: (_, durSnap) {
+                        final dur = durSnap.data ?? song.duration;
+                        return _LandscapeSeekRow(
+                          key: ValueKey('landscape-seek-${song.id}'),
+                          position: pos,
+                          duration: dur,
+                          textColor: tc,
+                          accentColor: ac,
+                          onSeek: music.seek,
+                        );
+                      },
+                    );
+                  },
+                ),
+                const SizedBox(height: 6),
+                // Buttons row
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _CtrlBtn(
+                      icon: Icons.skip_previous_rounded,
+                      semanticLabel: 'Previous track',
+                      color: tc,
+                      size: 28,
+                      onTap: () => runOperationWithFeedback(
+                        context,
+                        action: 'Could not play the previous track',
+                        operation: music.previous,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    StreamBuilder<bool>(
+                      stream: music.musicService.playingStream,
+                      initialData: music.musicService.isPlaying,
+                      builder: (_, s) {
+                        final playing = s.data ?? false;
+                        return _PlayPauseBtn(
+                          playing: playing,
+                          accentColor: ac,
+                          onTap: () => runOperationWithFeedback(
+                            context,
+                            action: 'Could not change playback',
+                            operation: music.togglePlayPause,
                           ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onHorizontalDragUpdate: (d) {
-                                final box = context.findRenderObject() as RenderBox?;
-                                if (box == null) return;
-                                final x = d.localPosition.dx.clamp(0.0, box.size.width);
-                                context.read<MusicProvider>().seek(Duration(
-                                  milliseconds: (x / box.size.width * dur.inMilliseconds).round(),
-                                ));
-                              },
-                              child: SizedBox(
-                                height: 18,
-                                child: Stack(
-                                  alignment: Alignment.centerLeft,
-                                  children: [
-                                    // Track
-                                    Container(
-                                      height: 4,
-                                      decoration: BoxDecoration(
-                                        color: tc.withValues(alpha: 0.18),
-                                        borderRadius: BorderRadius.circular(99),
-                                      ),
-                                    ),
-                                    // Fill
-                                    FractionallySizedBox(
-                                      widthFactor: ratio,
-                                      child: Container(
-                                        height: 4,
-                                        decoration: BoxDecoration(
-                                          color: ac,
-                                          borderRadius: BorderRadius.circular(99),
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: ac.withValues(alpha: 0.6),
-                                              blurRadius: 6,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    // Thumb
-                                    Align(
-                                      alignment: Alignment(ratio * 2 - 1, 0),
-                                      child: Container(
-                                        width: 12,
-                                        height: 12,
-                                        decoration: BoxDecoration(
-                                          color: Colors.white,
-                                          shape: BoxShape.circle,
-                                          boxShadow: [
-                                            BoxShadow(
-                                              color: ac.withValues(alpha: 0.5),
-                                              blurRadius: 6,
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            formatDuration(dur),
-                            style: TextStyle(
-                              color: tc.withValues(alpha: 0.65),
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              fontFeatures: [const FontFeature.tabularFigures()],
-                            ),
-                          ),
-                        ],
-                      );
-                    },
-                  );
-                },
-              ),
-              const SizedBox(height: 6),
-              // Buttons row
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  _CtrlBtn(
-                    icon: Icons.skip_previous_rounded,
-                    color: tc,
-                    size: 28,
-                    onTap: music.previous,
-                  ),
-                  const SizedBox(width: 12),
-                  StreamBuilder<bool>(
-                    stream: music.musicService.playingStream,
-                    initialData: music.musicService.isPlaying,
-                    builder: (_, s) {
-                      final playing = s.data ?? false;
-                      return _PlayPauseBtn(
-                        playing: playing,
-                        accentColor: ac,
-                        onTap: music.togglePlayPause,
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 12),
-                  _CtrlBtn(
-                    icon: Icons.skip_next_rounded,
-                    color: tc,
-                    size: 28,
-                    onTap: music.next,
-                  ),
-                ],
-              ),
-            ],
+                        );
+                      },
+                    ),
+                    const SizedBox(width: 12),
+                    _CtrlBtn(
+                      icon: Icons.skip_next_rounded,
+                      semanticLabel: 'Next track',
+                      color: tc,
+                      size: 28,
+                      onTap: () => runOperationWithFeedback(
+                        context,
+                        action: 'Could not play the next track',
+                        operation: music.next,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -510,26 +485,204 @@ class _LsControlBar extends StatelessWidget {
   }
 }
 
+class _LandscapeSeekRow extends StatefulWidget {
+  const _LandscapeSeekRow({
+    super.key,
+    required this.position,
+    required this.duration,
+    required this.textColor,
+    required this.accentColor,
+    required this.onSeek,
+  });
+
+  final Duration position;
+  final Duration duration;
+  final Color textColor;
+  final Color accentColor;
+  final Future<void> Function(Duration) onSeek;
+
+  @override
+  State<_LandscapeSeekRow> createState() => _LandscapeSeekRowState();
+}
+
+class _LandscapeSeekRowState extends State<_LandscapeSeekRow> {
+  double? _dragFraction;
+  int _seekGeneration = 0;
+
+  void _previewAt(double localDx, double trackWidth) {
+    if (trackWidth <= 0) return;
+    _seekGeneration++;
+    setState(() {
+      _dragFraction = (localDx / trackWidth).clamp(0.0, 1.0);
+    });
+  }
+
+  void _cancelPreview() {
+    _seekGeneration++;
+    setState(() => _dragFraction = null);
+  }
+
+  Future<void> _commitSeek() async {
+    final fraction = _dragFraction;
+    if (fraction == null || widget.duration.inMilliseconds <= 0) return;
+
+    final generation = ++_seekGeneration;
+    final target = Duration(
+      milliseconds: (widget.duration.inMilliseconds * fraction).round(),
+    );
+    try {
+      await widget.onSeek(target);
+    } catch (error) {
+      if (mounted) {
+        showOperationFailure(context, action: 'Could not seek', error: error);
+      }
+    } finally {
+      if (mounted && generation == _seekGeneration) {
+        setState(() => _dragFraction = null);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final streamRatio = widget.duration.inMilliseconds > 0
+        ? (widget.position.inMilliseconds / widget.duration.inMilliseconds)
+              .clamp(0.0, 1.0)
+        : 0.0;
+    final ratio = _dragFraction ?? streamRatio;
+    final displayedPosition = _dragFraction == null
+        ? widget.position
+        : Duration(
+            milliseconds: (widget.duration.inMilliseconds * ratio).round(),
+          );
+    final canSeek = widget.duration.inMilliseconds > 0;
+    final timeStyle = TextStyle(
+      color: widget.textColor.withValues(alpha: 0.65),
+      fontSize: 10,
+      fontWeight: FontWeight.w800,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+
+    return Row(
+      children: [
+        Text(formatDuration(displayedPosition), style: timeStyle),
+        const SizedBox(width: 8),
+        Expanded(
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final trackWidth = constraints.maxWidth;
+              return GestureDetector(
+                key: const ValueKey('landscape-seek-track'),
+                behavior: HitTestBehavior.opaque,
+                onTapUp: canSeek
+                    ? (details) {
+                        _previewAt(details.localPosition.dx, trackWidth);
+                        _commitSeek();
+                      }
+                    : null,
+                onHorizontalDragStart: canSeek
+                    ? (details) =>
+                          _previewAt(details.localPosition.dx, trackWidth)
+                    : null,
+                onHorizontalDragUpdate: canSeek
+                    ? (details) =>
+                          _previewAt(details.localPosition.dx, trackWidth)
+                    : null,
+                onHorizontalDragEnd: canSeek ? (_) => _commitSeek() : null,
+                onHorizontalDragCancel: canSeek ? _cancelPreview : null,
+                child: SizedBox(
+                  height: 18,
+                  child: Stack(
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      Container(
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: widget.textColor.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                      ),
+                      FractionallySizedBox(
+                        widthFactor: ratio,
+                        child: Container(
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: widget.accentColor,
+                            borderRadius: BorderRadius.circular(99),
+                            boxShadow: [
+                              BoxShadow(
+                                color: widget.accentColor.withValues(
+                                  alpha: 0.6,
+                                ),
+                                blurRadius: 6,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Align(
+                        key: const ValueKey('landscape-seek-thumb'),
+                        alignment: Alignment(ratio * 2 - 1, 0),
+                        child: Container(
+                          width: 12,
+                          height: 12,
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            shape: BoxShape.circle,
+                            boxShadow: [
+                              BoxShadow(
+                                color: widget.accentColor.withValues(
+                                  alpha: 0.5,
+                                ),
+                                blurRadius: 6,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(formatDuration(widget.duration), style: timeStyle),
+      ],
+    );
+  }
+}
+
 class _CtrlBtn extends StatelessWidget {
   const _CtrlBtn({
     required this.icon,
+    required this.semanticLabel,
     required this.color,
     required this.onTap,
     this.size = 26,
   });
   final IconData icon;
+  final String semanticLabel;
   final Color color;
   final double size;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: semanticLabel,
       onTap: onTap,
-      behavior: HitTestBehavior.opaque,
-      child: Padding(
-        padding: const EdgeInsets.all(6),
-        child: Icon(icon, color: color, size: size),
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Icon(icon, color: color, size: size),
+          ),
+        ),
       ),
     );
   }
@@ -547,27 +700,35 @@ class _PlayPauseBtn extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return GestureDetector(
+    return Semantics(
+      button: true,
+      label: playing ? 'Pause' : 'Play',
       onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        width: 50,
-        height: 50,
-        decoration: BoxDecoration(
-          shape: BoxShape.circle,
-          color: accentColor,
-          boxShadow: [
-            BoxShadow(
-              color: accentColor.withValues(alpha: 0.5),
-              blurRadius: 16,
-              spreadRadius: 1,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          onTap: onTap,
+          behavior: HitTestBehavior.opaque,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            width: 50,
+            height: 50,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: accentColor,
+              boxShadow: [
+                BoxShadow(
+                  color: accentColor.withValues(alpha: 0.5),
+                  blurRadius: 16,
+                  spreadRadius: 1,
+                ),
+              ],
             ),
-          ],
-        ),
-        child: Icon(
-          playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
-          color: Colors.black,
-          size: 26,
+            child: Icon(
+              playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              color: Colors.black,
+              size: 26,
+            ),
+          ),
         ),
       ),
     );

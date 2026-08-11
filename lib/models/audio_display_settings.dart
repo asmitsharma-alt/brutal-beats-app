@@ -10,12 +10,24 @@ class AudioDisplaySettings {
 
   factory AudioDisplaySettings.fromJson(Map<String, dynamic> json) {
     return AudioDisplaySettings(
-      showAudioInfoPanel: json['showAudioInfoPanel'] as bool? ?? true,
-      showHiResBadge: json['showHiResBadge'] as bool? ?? true,
-      showFileFrequencyInfo: json['showFileFrequencyInfo'] as bool? ?? true,
-      showOutputFrequencyInfo: json['showOutputFrequencyInfo'] as bool? ?? true,
-      showSongListBadges: json['showSongListBadges'] as bool? ?? false,
-      showBitPerfectWarning: json['showBitPerfectWarning'] as bool? ?? true,
+      showAudioInfoPanel: _readBool(json['showAudioInfoPanel'], fallback: true),
+      showHiResBadge: _readBool(json['showHiResBadge'], fallback: true),
+      showFileFrequencyInfo: _readBool(
+        json['showFileFrequencyInfo'],
+        fallback: true,
+      ),
+      showOutputFrequencyInfo: _readBool(
+        json['showOutputFrequencyInfo'],
+        fallback: true,
+      ),
+      showSongListBadges: _readBool(
+        json['showSongListBadges'],
+        fallback: false,
+      ),
+      showBitPerfectWarning: _readBool(
+        json['showBitPerfectWarning'],
+        fallback: true,
+      ),
     );
   }
 
@@ -24,7 +36,13 @@ class AudioDisplaySettings {
   final bool showFileFrequencyInfo;
   final bool showOutputFrequencyInfo;
   final bool showSongListBadges;
+
+  /// Legacy persisted key; now controls the conservative system-rate-match
+  /// badge because Android does not expose the routed AudioTrack format here.
   final bool showBitPerfectWarning;
+
+  static bool _readBool(Object? value, {required bool fallback}) =>
+      value is bool ? value : fallback;
 
   Map<String, dynamic> toJson() {
     return {
